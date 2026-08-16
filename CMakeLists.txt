@@ -7,9 +7,11 @@ project(gui
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+find_package(OpenGL REQUIRED)
 find_package(glfw3 REQUIRED)
 
 add_executable(gui
+    src/logger.c
     src/main.c
     src/renderer.c
 )
@@ -34,5 +36,6 @@ target_compile_options(gui PRIVATE
 
 target_link_libraries(gui
     PRIVATE
+        OpenGL::GL
         glfw
 )

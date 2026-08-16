@@ -17,7 +17,7 @@
  * @param height Initial window height in pixels.
  * @param title  Window title.
  *
- * @return true on success,, false on failure.
+ * @return true on success, false on failure.
  */
 bool renderer_init(int width, int height, const char *title);
 
@@ -27,6 +27,16 @@ bool renderer_init(int width, int height, const char *title);
  * @return true if the window should close, otherwise false.
  */
 bool renderer_should_close(void);
+
+/**
+ * Process window rendering actions at the beginning of each frame.
+ */
+void renderer_begin_frame(void);
+
+/**
+ * Process window rendering actions at the end of each frame.
+ */
+void renderer_end_frame(void);
 
 /**
  * Process pending window and input events.

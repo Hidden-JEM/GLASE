@@ -20,6 +20,17 @@ int main(void)
     /* Clay experiments will go here. */
     while (!renderer_should_close())
     {
+        renderer_begin_frame();
+
+        /*
+         * Eventually:
+         *
+         * Clay layout
+         * Renderer commands
+         * OpenGL drawing
+         */
+
+        renderer_end_frame();
         renderer_poll_events();
     }
 

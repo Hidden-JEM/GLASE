@@ -6,19 +6,28 @@
  * See LICENSE in the project root for license information.
  */
 #include <renderer.h>
+#include <logger.h>
 
 #include <GLFW/glfw3.h>
-#include <stdio.h>
 
 static GLFWwindow *window = NULL;
 
 bool renderer_init(int width, int height, const char* title)
 {
+    LOG_INFO("Initializing renderer.");
+
     if (!glfwInit())
     {
-        fprintf(stderr, "ERROR: Failed to initialize GLFW.\n");
+        LOG_CRITICAL("Failed to initialize GLFW.");
         return false;
     }
+
+    /*
+     * Request an OpenGL 3.3 Core context.
+     */
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
     window = glfwCreateWindow(
             width,
@@ -30,10 +39,26 @@ bool renderer_init(int width, int height, const char* title)
 
     if (window == NULL)
     {
-        fprintf(stderr, "ERROR: Failed to create GLFW window.\n");
+        LOG_CRITICAL("ERROR: Failed to create GLFW window.");
         glfwTerminate();
         return false;
     }
+
+    /*
+     * OpenGL commands issued by this thread will now operate
+     * on this window's OpenGL context
+     */
+    glfwMakeContextCurrent(window);
+    LOG_INFO("OpenGL Version:  %s", glGetString(GL_VERSION));
+    LOG_INFO("Renderer: %s", glGetString(GL_RENDERER));
+
+    /*
+     * Wait for one monitor refresh between buffer swaps.
+     * Effectively enables VSync
+     */
+    glfwSwapInterval(1);
+
+    LOG_INFO("Renderer initialized successfully.");
 
     return true;
 }
@@ -43,6 +68,15 @@ bool renderer_should_close(void)
     return glfwWindowShouldClose(window);
 }
 
+void renderer_begin_frame(void)
+{
+}
+
+void renderer_end_frame(void)
+{
+    glfwSwapBuffers(window);
+}
+
 void renderer_poll_events(void)
 {
     glfwPollEvents();
@@ -50,6 +84,8 @@ void renderer_poll_events(void)
 
 void renderer_shutdown(void)
 {
+    LOG_INFO("Shutting down renderer.");
+
     if (window != NULL)
     {
         glfwDestroyWindow(window);
@@ -57,4 +93,6 @@ void renderer_shutdown(void)
     }
 
     glfwTerminate();
+
+    LOG_INFO("Renderer shutdown complete.");
 }
