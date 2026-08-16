@@ -7,6 +7,8 @@ project(gui
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+find_package(glfw3 REQUIRED)
+
 add_executable(gui
     src/main.c
     src/renderer.c
@@ -28,4 +30,9 @@ target_compile_options(gui PRIVATE
     -Wall
     -Wextra
     -Wpedantic
+)
+
+target_link_libraries(gui
+    PRIVATE
+        glfw
 )

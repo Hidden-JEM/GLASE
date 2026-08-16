@@ -12,9 +12,16 @@
 
 int main(void)
 {
-    renderer_init();
+    if (!renderer_init(1280, 720, "GUI"))
+    {
+        return 1;
+    }
 
     /* Clay experiments will go here. */
+    while (!renderer_should_close())
+    {
+        renderer_poll_events();
+    }
 
     renderer_shutdown();
 
