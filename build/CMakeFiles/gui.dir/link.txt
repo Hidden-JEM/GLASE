@@ -1,0 +1,1 @@
+/usr/bin/cc CMakeFiles/gui.dir/src/main.c.o CMakeFiles/gui.dir/src/renderer.c.o -o gui
