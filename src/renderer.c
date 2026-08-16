@@ -12,6 +12,24 @@
 
 static GLFWwindow *window = NULL;
 
+
+static void framebuffer_size_callback(
+        GLFWwindow *window_handle,
+        int width,
+        int height)
+{
+    (void)window_handle;
+
+    glViewport(
+            0,
+            0,
+            width,
+            height
+            );
+
+    LOG_INFO("Framebuffer resized: %dx%d", width, height);
+}
+
 bool renderer_init(int width, int height, const char* title)
 {
     LOG_INFO("Initializing renderer.");
@@ -49,9 +67,32 @@ bool renderer_init(int width, int height, const char* title)
      * on this window's OpenGL context
      */
     glfwMakeContextCurrent(window);
+
+    glfwSetFramebufferSizeCallback(
+            window,
+            framebuffer_size_callback
+            );
+
+    int framebuffer_width;
+    int framebuffer_height;
+
+    glfwGetFramebufferSize(
+            window,
+            &framebuffer_width,
+            &framebuffer_height
+            );
+
+    glViewport(
+            0,
+            0,
+            framebuffer_width,
+            framebuffer_height
+            );
+
+    LOG_INFO("Framebuffer size: %dx%d", framebuffer_width, framebuffer_height);
     LOG_INFO("OpenGL Version:  %s", glGetString(GL_VERSION));
     LOG_INFO("Renderer: %s", glGetString(GL_RENDERER));
-
+    
     /*
      * Wait for one monitor refresh between buffer swaps.
      * Effectively enables VSync

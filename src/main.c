@@ -20,6 +20,8 @@ int main(void)
     /* Clay experiments will go here. */
     while (!renderer_should_close())
     {
+        renderer_poll_events();
+
         renderer_begin_frame();
 
         /*
@@ -31,7 +33,6 @@ int main(void)
          */
 
         renderer_end_frame();
-        renderer_poll_events();
     }
 
     renderer_shutdown();
