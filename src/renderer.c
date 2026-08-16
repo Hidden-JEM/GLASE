@@ -39,7 +39,7 @@ bool renderer_init(int width, int height, const char* title)
 
     if (window == NULL)
     {
-        LOG_CRITICAL("ERROR: Failed to create GLFW window.");
+        LOG_CRITICAL("Failed to create GLFW window.");
         glfwTerminate();
         return false;
     }
@@ -60,6 +60,8 @@ bool renderer_init(int width, int height, const char* title)
 
     LOG_INFO("Renderer initialized successfully.");
 
+    LOG_INFO("Clear color configured: R=0.40 G=0.12 B=0.66 A=1.00");
+
     return true;
 }
 
@@ -70,6 +72,14 @@ bool renderer_should_close(void)
 
 void renderer_begin_frame(void)
 {
+    glClearColor(
+            0.40f,
+            0.12f,
+            0.66f,
+            1.0f
+            );
+
+    glClear(GL_COLOR_BUFFER_BIT);
 }
 
 void renderer_end_frame(void)
