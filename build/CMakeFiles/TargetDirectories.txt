@@ -1,3 +1,0 @@
-/home/seamus/myGit/GUI/build/CMakeFiles/gui.dir
-/home/seamus/myGit/GUI/build/CMakeFiles/edit_cache.dir
-/home/seamus/myGit/GUI/build/CMakeFiles/rebuild_cache.dir
