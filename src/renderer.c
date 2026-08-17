@@ -33,8 +33,15 @@ static const char *fragment_shader_source =
     "{\n"
     "   fragment_color = vec4(0.20, 0.80, 0.30, 1.0);\n"
     "}\n";
+static const float vertices[] = {
+     0.0f,   0.5f,  0.0f,
+    -0.5f,  -0.5f,  0.0f,
+     0.5f,  -0.5f,  0.0f
+};
 static GLFWwindow *window = NULL;
 static unsigned int shader_program = 0;
+static unsigned int vao = 0;
+static unsigned int vbo = 0;
 
 
 static unsigned int compile_shader(unsigned int type, const char *source);
@@ -122,6 +129,23 @@ bool renderer_init(int width, int height, const char* title)
     LOG_INFO("Renderer initialized successfully.");
     LOG_INFO("Clear color configured: R=0.40 G=0.12 B=0.66 A=1.00");
 
+    glGenVertexArrays(1, &vao);
+    glBindVertexArray(vao);
+
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float),
+            (void *)0);
+    
+    glEnableVertexAttribArray(0);
+
+    LOG_INFO("Vertex Array Object (VAO) created successfully, VAO=%u", vao);
+    glGenBuffers(1, &vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+
+    glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
+
+    LOG_INFO("Vertex Buffer Object (VBO) created successfully, VBO=%u", vbo);
+
+
     return true;
 }
 
@@ -151,6 +175,18 @@ void renderer_shutdown(void)
 {
     LOG_INFO("Shutting down renderer.");
 
+    if (vbo != 0)
+    {
+        glDeleteBuffers(1, &vbo);
+        vbo = 0;
+    }
+
+    if (vao != 0)
+    {
+        glDeleteVertexArrays(1, &vao);
+        vao = 0;
+    }
+    
     if (shader_program != 0)
     {
         glDeleteProgram(shader_program);
