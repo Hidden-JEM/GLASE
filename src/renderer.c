@@ -132,19 +132,17 @@ bool renderer_init(int width, int height, const char* title)
     glGenVertexArrays(1, &vao);
     glBindVertexArray(vao);
 
+    glGenBuffers(1, &vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+
+    glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float),
             (void *)0);
     
     glEnableVertexAttribArray(0);
 
     LOG_INFO("Vertex Array Object (VAO) created successfully, VAO=%u", vao);
-    glGenBuffers(1, &vbo);
-    glBindBuffer(GL_ARRAY_BUFFER, vbo);
-
-    glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
-
     LOG_INFO("Vertex Buffer Object (VBO) created successfully, VBO=%u", vbo);
-
 
     return true;
 }
@@ -159,6 +157,10 @@ void renderer_begin_frame(void)
     glClearColor(0.40f, 0.12f, 0.66f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
     glUseProgram(shader_program);
+    
+    glBindVertexArray(vao);
+
+    glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 
 void renderer_end_frame(void)
