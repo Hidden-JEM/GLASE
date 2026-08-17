@@ -6,7 +6,7 @@
  * See LICENSE in the project root for license information.
  */
 #define CLAY_IMPLEMENTATION
-#include <clay/v0.14/clay.h>
+#include <clay.h>
 
 #include <renderer.h>
 
