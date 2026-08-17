@@ -23,7 +23,9 @@ target_include_directories(gui
 
 target_include_directories(gui
     SYSTEM PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/include/third_party
+        ${CMAKE_CURRENT_SOURCE_DIR}/include/third_party/clay/v0.14
+        ${CMAKE_CURRENT_SOURCE_DIR}/include/third_party/glfw/v3.6
+        ${CMAKE_CURRENT_SOURCE_DIR}/include/third_party/glfw/v3.6/deps
 )
 
 target_compile_features(gui PRIVATE c_std_11)
