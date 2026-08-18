@@ -1,4 +1,4 @@
-/* 
+/*
  * Copyright (c) 2026
  * James E. Mick
  *
@@ -18,11 +18,13 @@
 static const char *vertex_shader_source =
     "#version 330 core\n"
     "\n"
-    "layout (location = 0) in vec3 position;\n"
+    "layout (location = 0) in vec2 position;\n"
+    "\n"
+    "uniform mat4 projection;\n"
     "\n"
     "void main()\n"
     "{\n"
-    "   gl_Position = vec4(position, 1.0);\n"
+    "   gl_Position = projection * vec4(position, 0.0, 1.0);\n"
     "}\n";
 static const char *fragment_shader_source =
     "#version 330 core\n"
@@ -34,17 +36,24 @@ static const char *fragment_shader_source =
     "   fragment_color = vec4(0.20, 0.80, 0.30, 1.0);\n"
     "}\n";
 static const float vertices[] = {
-     0.0f,   0.5f,  0.0f,
-    -0.5f,  -0.5f,  0.0f,
-     0.5f,  -0.5f,  0.0f
+     640.0f,   100.0f,
+     320.0f,   500.0f,
+     960.0f,   500.0f
 };
 static GLFWwindow *window = NULL;
+
+static float projection[16];
+
+static int projection_location = -1;
 static unsigned int shader_program = 0;
 static unsigned int vao = 0;
 static unsigned int vbo = 0;
 
 
 static unsigned int compile_shader(unsigned int type, const char *source);
+
+static void build_orthographic_projection(float width, float height,
+        float projection[16]);
 
 static unsigned int create_shader_program(const char *vertex_source,
         const char *fragment_source);
@@ -60,7 +69,7 @@ bool renderer_init(int width, int height, const char* title)
     if (!glfwInit())
     {
         LOG_CRITICAL("Failed to initialize GLFW.");
-        
+
         return false;
     }
 
@@ -107,7 +116,9 @@ bool renderer_init(int width, int height, const char* title)
     LOG_INFO("Framebuffer size: %dx%d", framebuffer_width, framebuffer_height);
     LOG_INFO("OpenGL Version:  %s", glGetString(GL_VERSION));
     LOG_INFO("Renderer: %s", glGetString(GL_RENDERER));
-    
+
+    build_orthographic_projection((float)framebuffer_width,
+            (float)framebuffer_height, projection);
     /*
      * Wait for one monitor refresh between buffer swaps.
      * Effectively enables VSync
@@ -129,6 +140,13 @@ bool renderer_init(int width, int height, const char* title)
     LOG_INFO("Renderer initialized successfully.");
     LOG_INFO("Clear color configured: R=0.40 G=0.12 B=0.66 A=1.00");
 
+    projection_location = glGetUniformLocation(shader_program, "projection");
+
+    if (projection_location == -1)
+    {
+        LOG_WARNING("Projection uniform not found.");
+    }
+
     glGenVertexArrays(1, &vao);
     glBindVertexArray(vao);
 
@@ -136,9 +154,9 @@ bool renderer_init(int width, int height, const char* title)
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
 
     glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float),
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float),
             (void *)0);
-    
+
     glEnableVertexAttribArray(0);
 
     LOG_INFO("Vertex Array Object (VAO) created successfully, VAO=%u", vao);
@@ -157,10 +175,13 @@ void renderer_begin_frame(void)
     glClearColor(0.40f, 0.12f, 0.66f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
     glUseProgram(shader_program);
-    
+
     glBindVertexArray(vao);
 
     glDrawArrays(GL_TRIANGLES, 0, 3);
+
+    glUniformMatrix4fv(projection_location, 1, GL_FALSE, projection);
+
 }
 
 void renderer_end_frame(void)
@@ -188,7 +209,7 @@ void renderer_shutdown(void)
         glDeleteVertexArrays(1, &vao);
         vao = 0;
     }
-    
+
     if (shader_program != 0)
     {
         glDeleteProgram(shader_program);
@@ -211,6 +232,17 @@ static void framebuffer_size_callback(GLFWwindow *window_handle, int width,
 {
     (void)window_handle;
     glViewport(0, 0, width, height);
+
+    if (shader_program != 0         &&
+        projection_location != -1   &&
+        width > 0                   &&
+        height > 0)
+    {
+        build_orthographic_projection((float)width, (float)height, projection);
+
+        glUseProgram(shader_program);
+        glUniformMatrix4fv(projection_location, 1, GL_FALSE, projection);
+    }
 }
 
 static unsigned int compile_shader(unsigned int type, const char* source)
@@ -277,4 +309,36 @@ static unsigned int create_shader_program(const char* vertex_source,
     glDeleteShader(fragment_shader);
 
     return program;
+}
+
+static void build_orthographic_projection(float width, float height,
+        float projection[16])
+{
+    /*
+     * Orthographic projection:
+     *
+     * [    2/w     0       0       -1  ]
+     * [     0    -2/h      0        1  ]
+     * [     0      0      -1        0  ]
+     * [     0      0       0        1  ]
+     */
+    projection[0]  =  2.0f / width;
+    projection[1]  =  0.0f;
+    projection[2]  =  0.0f;
+    projection[3]  =  0.0f;
+
+    projection[4]  =  0.0f;
+    projection[5]  = -2.0f / height;
+    projection[6]  =  0.0f;
+    projection[7]  =  0.0f;
+
+    projection[8]  =  0.0f;
+    projection[9]  =  0.0f;
+    projection[10] = -1.0f;
+    projection[11] =  0.0f;
+
+    projection[12] = -1.0f;
+    projection[13] =  1.0f;
+    projection[14] =  0.0f;
+    projection[15] =  1.0f;
 }
