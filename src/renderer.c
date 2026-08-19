@@ -36,9 +36,26 @@ static const char *fragment_shader_source =
     "   fragment_color = vec4(0.20, 0.80, 0.30, 1.0);\n"
     "}\n";
 static const float vertices[] = {
-     640.0f,   100.0f,
-     320.0f,   500.0f,
-     960.0f,   500.0f
+    /*
+     *    Visual representation
+     * A:(400,200) ----- B:(880,200)
+     *       | \        |
+     *       |   \      |
+     *       |     \    |
+     *       |       \  |
+     *       |         \
+     * D:(400,520) ----- C:(880,520)
+     */
+
+    /* Triangle 1 - ACB */
+     880.0f,   200.0f,  //  B:  top-right
+     880.0f,   520.0f,  //  C:  bottom-right
+     400.0f,   200.0f,  //  A:  top-left
+
+    /* Triangle 2 - BAC */
+     400.0f,   520.0f,  //  D:  bottom-left
+     880.0f,   520.0f,  //  C:  bottom-right
+     400.0f,   200.0f   //  A:  top-left
 };
 static GLFWwindow *window = NULL;
 
@@ -178,8 +195,7 @@ void renderer_begin_frame(void)
 
     glBindVertexArray(vao);
 
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-
+    glDrawArrays(GL_TRIANGLES, 0, 6);
     glUniformMatrix4fv(projection_location, 1, GL_FALSE, projection);
 
 }
