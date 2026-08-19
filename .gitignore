@@ -1,2 +1,4 @@
 /build/
 /include/third_party/
+*.backup
+*.swp
