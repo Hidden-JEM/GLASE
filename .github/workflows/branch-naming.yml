@@ -1,0 +1,26 @@
+name: Branch naming
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  branch-name:
+    name: Check branch name
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate source branch
+        shell: bash
+        env:
+          BRANCH_NAME: ${{ github.head_ref }}
+        run: |
+          development='^dev/HID-[0-9]+-[a-z0-9]+(-[a-z0-9]+)*$'
+          release='^rel/[a-z0-9]+(-[a-z0-9]+)*-v[0-9]+[.][0-9]+[.][0-9]+$'
+
+          if [[ "$BRANCH_NAME" == main || "$BRANCH_NAME" =~ $development || "$BRANCH_NAME" =~ $release ]]; then
+            exit 0
+          fi
+          echo 'Expected main, dev/HID-<issue>-<summary>, or rel/<product>-v<major>.<minor>.<patch>.' >&2
+          exit 1
