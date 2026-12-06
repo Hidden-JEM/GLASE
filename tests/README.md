@@ -1,0 +1,47 @@
+# GLASE tests
+
+This suite checks GLASE against what the [README](../README.md),
+[API guide](../API.md), and `glase.h` promise. It is a standalone CMake
+project, like the [GUI tests](gui/README.md), so the root `CMakeLists.txt`
+is unchanged. The GUI workbench remains a separate manual and `--check` test.
+
+| Suite | Needs | Covers |
+| --- | --- | --- |
+| `unit.utf8` | Clay and GLAD headers | UTF-8 decoding: every sequence length, overlong forms, surrogates, values above U+10FFFF, truncation at the end of a slice, and recovery after bad bytes |
+| `unit.measure` | Clay and GLAD headers | `glase_measure_text` and `glase_set_fonts`: scaling, letter spacing, U+FFFD fallback, invalid font IDs and fonts, empty text, no GL calls, and Clay's text boxes against the width GLASE draws |
+| `unit.api` | Clay and GLAD headers | `glase_init` and `glase_destroy`: diagnostics with `NULL, 0` and small buffers, every failure path releasing its GL objects, repeated destroy, and `glase_draw` skipping bad sizes and empty commands without GL calls |
+| `unit.draw` | Clay and GLAD headers | Command dispatch: batches of up to 64 in Clay order, flushes before scissors and other commands, the README's 4-draw scene, scissor mapping, rounding, intersection, single-axis and unbalanced clips, nesting past 16 levels, radius clamping, border widths, glyph placement, and image UVs and tint |
+| `render.pixels` | GLFW and OpenGL 3.3 | Pixels for fills, blending order across batches, each rounded corner, borders, images and tint, text coverage, clipping, and layout-to-framebuffer scaling. It also checks that every documented piece of host state is restored and that hostile host state doesn't change the output |
+| `render.system_font` | Also Fontconfig and FreeType (Linux) | `glase_use_system_font`: preconditions, keeping the previous fonts on failure, a sorted ASCII and Latin-1 atlas with U+FFFD, Clay measurement, atlas reuse, restored unpack state, and visible text |
+
+The unit tests compile GLASE into the test file and replace GLAD's function
+pointers with a recording fake GL ([`common/fake_gl.h`](common/fake_gl.h)).
+They run without a GPU or window and build with AddressSanitizer and
+UndefinedBehaviorSanitizer by default. Turn that off with
+`-DGLASE_TEST_SANITIZE=OFF`.
+
+## Build and run
+
+Use the Clay v0.14 and GLAD 2 headers from the
+[project README](../README.md#build-the-glfw-demo). From the repository root:
+
+```sh
+cmake -S tests -B build/tests \
+  -DGLASE_CLAY_INCLUDE_DIR=/path/to/clay-include \
+  -DGLASE_GLAD_INCLUDE_DIR=/path/to/glad-include
+cmake --build build/tests
+ctest --test-dir build/tests --output-on-failure
+```
+
+On a Linux machine without a display, run the last step as
+`xvfb-run -a ctest --test-dir build/tests --output-on-failure`. The OpenGL
+tests report as skipped when no context is available. Run `ctest -L unit`
+for only the tests that need no GPU. Pass `-DGLASE_TEST_RENDER=OFF` or
+`-DGLASE_TEST_SYSTEM_FONT=OFF` to skip building those suites.
+
+## Platforms
+
+The suite was verified on Linux with Mesa (llvmpipe) under Xvfb, GCC, GLFW
+3.3, and the unit tests built with AddressSanitizer and
+UndefinedBehaviorSanitizer. Windows and its native GDI system-font backend
+have not been verified. macOS is out of scope.
