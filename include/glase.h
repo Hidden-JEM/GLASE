@@ -1,0 +1,244 @@
+/*
+ * Copyright (c) 2026 James E. Mick
+ * Licensed under the MIT License. See LICENSE in the project root.
+ */
+#ifndef GLASE_H_INCLUDED
+#define GLASE_H_INCLUDED
+
+#include <stdbool.h>
+#include <clay.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct Glase_Renderer {
+    unsigned int program;
+    unsigned int vertex_array;
+    int rectangle_location;
+    int layout_size_location;
+    int color_location;
+} Glase_Renderer;
+
+/* Use a zero-initialized renderer and a current OpenGL 3.3 core context
+ * with GLAD 2 loaded. Destroy the renderer before destroying its context.
+ * On failure, an optional diagnostic buffer receives a terminated string.
+ */
+bool glase_init(Glase_Renderer *renderer, char *error, int error_capacity);
+void glase_destroy(Glase_Renderer *renderer);
+
+/* Draw solid Clay rectangles in order to the current draw framebuffer.
+ * Other command types are skipped. Use one color draw buffer.
+ * The viewport covers the supplied framebuffer size for this draw.
+ */
+void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands,
+                Clay_Dimensions layout_size, int framebuffer_width,
+                int framebuffer_height);
+
+#ifdef __cplusplus
+}
+#endif
+#endif /* GLASE_H_INCLUDED */
+
+#if defined(GLASE_IMPLEMENTATION) && !defined(GLASE_IMPLEMENTATION_INCLUDED)
+#define GLASE_IMPLEMENTATION_INCLUDED
+
+#include <stdio.h>
+#include <glad/gl.h>
+
+static const char *glase_vertex_source =
+    "#version 330 core\n"
+    "uniform vec4 rectangle;\n"
+    "uniform vec2 layout_size;\n"
+    "const vec2 corners[4] = vec2[4](vec2(0,0), vec2(1,0),"
+    "                              vec2(0,1), vec2(1,1));\n"
+    "void main() {\n"
+    "    vec2 position = rectangle.xy + corners[gl_VertexID] * rectangle.zw;\n"
+    "    vec2 clip = position / layout_size * vec2(2,-2) + vec2(-1,1);\n"
+    "    gl_Position = vec4(clip, 0, 1);\n"
+    "}\n";
+
+static const char *glase_fragment_source =
+    "#version 330 core\n"
+    "uniform vec4 color;\n"
+    "out vec4 fragment_color;\n"
+    "void main() { fragment_color = color; }\n";
+
+static bool glase_error(char *error, int capacity, const char *message)
+{
+    if (error && capacity > 0)
+        snprintf(error, (size_t)capacity, "%s", message);
+    return false;
+}
+
+static GLuint glase_compile(GLenum type, const char *source,
+                            char *error, int capacity)
+{
+    GLuint shader = glCreateShader(type);
+    if (!shader) {
+        glase_error(error, capacity, "Could not create GLASE shader.");
+        return 0;
+    }
+
+    glShaderSource(shader, 1, &source, NULL);
+    glCompileShader(shader);
+    GLint compiled;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
+    if (compiled)
+        return shader;
+
+    glase_error(error, capacity, "Could not compile GLASE shader.");
+    if (error && capacity > 1)
+        glGetShaderInfoLog(shader, capacity, NULL, error);
+    glDeleteShader(shader);
+    return 0;
+}
+
+bool glase_init(Glase_Renderer *renderer, char *error, int error_capacity)
+{
+    if (!GLAD_GL_VERSION_3_3)
+        return glase_error(error, error_capacity, "Load OpenGL 3.3 with GLAD first.");
+
+    GLuint vertex = glase_compile(GL_VERTEX_SHADER, glase_vertex_source,
+                                  error, error_capacity);
+    if (!vertex)
+        return false;
+
+    GLuint fragment = glase_compile(GL_FRAGMENT_SHADER, glase_fragment_source,
+                                    error, error_capacity);
+    if (!fragment) {
+        glDeleteShader(vertex);
+        return false;
+    }
+
+    GLuint program = glCreateProgram();
+    if (program) {
+        glAttachShader(program, vertex);
+        glAttachShader(program, fragment);
+        glLinkProgram(program);
+        glDetachShader(program, vertex);
+        glDetachShader(program, fragment);
+    }
+    glDeleteShader(vertex);
+    glDeleteShader(fragment);
+
+    if (!program)
+        return glase_error(error, error_capacity, "Could not create GLASE program.");
+
+    GLint linked;
+    glGetProgramiv(program, GL_LINK_STATUS, &linked);
+    if (!linked) {
+        glase_error(error, error_capacity, "Could not link GLASE program.");
+        if (error && error_capacity > 1)
+            glGetProgramInfoLog(program, error_capacity, NULL, error);
+        glDeleteProgram(program);
+        return false;
+    }
+
+    GLuint vertex_array = 0;
+    glGenVertexArrays(1, &vertex_array);
+    if (!vertex_array) {
+        glDeleteProgram(program);
+        return glase_error(error, error_capacity, "Could not create GLASE vertex array.");
+    }
+
+    renderer->program = program;
+    renderer->vertex_array = vertex_array;
+    renderer->rectangle_location = glGetUniformLocation(program, "rectangle");
+    renderer->layout_size_location = glGetUniformLocation(program, "layout_size");
+    renderer->color_location = glGetUniformLocation(program, "color");
+    return true;
+}
+
+void glase_destroy(Glase_Renderer *renderer)
+{
+    if (renderer->vertex_array)
+        glDeleteVertexArrays(1, &renderer->vertex_array);
+    if (renderer->program)
+        glDeleteProgram(renderer->program);
+    renderer->vertex_array = 0;
+    renderer->program = 0;
+}
+
+void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands,
+                Clay_Dimensions layout_size, int framebuffer_width,
+                int framebuffer_height)
+{
+    if (!renderer->program || commands.length <= 0 ||
+        framebuffer_width <= 0 || framebuffer_height <= 0 ||
+        !(layout_size.width > 0 && layout_size.height > 0))
+        return;
+
+    GLint program, vertex_array, viewport[4], polygon_mode[2];
+    GLint src_rgb, dst_rgb, src_alpha, dst_alpha, equation_rgb, equation_alpha;
+    GLboolean color_mask[4];
+    glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vertex_array);
+    glGetIntegerv(GL_VIEWPORT, viewport);
+    glGetIntegerv(GL_POLYGON_MODE, polygon_mode);
+    glGetBooleani_v(GL_COLOR_WRITEMASK, 0, color_mask);
+    glGetIntegerv(GL_BLEND_SRC_RGB, &src_rgb);
+    glGetIntegerv(GL_BLEND_DST_RGB, &dst_rgb);
+    glGetIntegerv(GL_BLEND_SRC_ALPHA, &src_alpha);
+    glGetIntegerv(GL_BLEND_DST_ALPHA, &dst_alpha);
+    glGetIntegerv(GL_BLEND_EQUATION_RGB, &equation_rgb);
+    glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &equation_alpha);
+
+    const GLenum tests[] = {
+        GL_DEPTH_TEST, GL_STENCIL_TEST, GL_SCISSOR_TEST, GL_CULL_FACE,
+        GL_RASTERIZER_DISCARD, GL_COLOR_LOGIC_OP, GL_SAMPLE_ALPHA_TO_COVERAGE,
+        GL_SAMPLE_COVERAGE, GL_SAMPLE_MASK
+    };
+    GLboolean enabled[sizeof(tests) / sizeof(tests[0])];
+    for (unsigned int i = 0; i < sizeof(tests) / sizeof(tests[0]); ++i) {
+        enabled[i] = glIsEnabled(tests[i]);
+        glDisable(tests[i]);
+    }
+
+    GLboolean blend = glIsEnabledi(GL_BLEND, 0);
+    glEnablei(GL_BLEND, 0);
+    /* GLAD generated for 3.3 may omit indexed blend functions. The
+     * baseline contract uses a single draw buffer and global blend factors.
+     */
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,
+                        GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    glViewport(0, 0, framebuffer_width, framebuffer_height);
+    glUseProgram(renderer->program);
+    glBindVertexArray(renderer->vertex_array);
+    glUniform2f(renderer->layout_size_location, layout_size.width, layout_size.height);
+
+    for (int i = 0; i < commands.length; ++i) {
+        const Clay_RenderCommand *command = &commands.internalArray[i];
+        if (command->commandType != CLAY_RENDER_COMMAND_TYPE_RECTANGLE)
+            continue;
+
+        Clay_BoundingBox box = command->boundingBox;
+        Clay_Color color = command->renderData.rectangle.backgroundColor;
+        if (!(box.width > 0 && box.height > 0 && color.a > 0))
+            continue;
+
+        glUniform4f(renderer->rectangle_location, box.x, box.y, box.width, box.height);
+        glUniform4f(renderer->color_location, color.r / 255.0f, color.g / 255.0f,
+                    color.b / 255.0f, color.a / 255.0f);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    }
+
+    glBindVertexArray((GLuint)vertex_array);
+    glUseProgram((GLuint)program);
+    glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+    glPolygonMode(GL_FRONT_AND_BACK, (GLenum)polygon_mode[0]);
+    glColorMaski(0, color_mask[0], color_mask[1], color_mask[2], color_mask[3]);
+    glBlendFuncSeparate((GLenum)src_rgb, (GLenum)dst_rgb,
+                        (GLenum)src_alpha, (GLenum)dst_alpha);
+    glBlendEquationSeparate((GLenum)equation_rgb, (GLenum)equation_alpha);
+    if (!blend)
+        glDisablei(GL_BLEND, 0);
+    for (unsigned int i = 0; i < sizeof(tests) / sizeof(tests[0]); ++i) {
+        if (enabled[i])
+            glEnable(tests[i]);
+    }
+}
+#endif /* GLASE_IMPLEMENTATION */
