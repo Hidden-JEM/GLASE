@@ -52,6 +52,21 @@ foreach(test utf8 measure api draw)
     set_tests_properties(unit.${test} PROPERTIES LABELS unit)
 endforeach()
 
+# System font glyph extraction runs each platform's font backend without a GPU.
+if(GLASE_TEST_SYSTEM_FONT AND (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+    glase_test_target(glase_test_system_glyphs unit/test_system_glyphs.c)
+    if(WIN32)
+        target_link_libraries(glase_test_system_glyphs PRIVATE user32 gdi32)
+    else()
+        find_package(Fontconfig REQUIRED)
+        find_package(Freetype REQUIRED)
+        target_link_libraries(glase_test_system_glyphs PRIVATE
+            Fontconfig::Fontconfig Freetype::Freetype)
+    endif()
+    add_test(NAME unit.system_glyphs COMMAND glase_test_system_glyphs)
+    set_tests_properties(unit.system_glyphs PROPERTIES LABELS unit SKIP_RETURN_CODE 77)
+endif()
+
 # ---- OpenGL tests -------------------------------------------------------------
 if(GLASE_TEST_RENDER OR GLASE_TEST_SYSTEM_FONT)
     find_package(OpenGL REQUIRED)
