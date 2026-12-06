@@ -109,6 +109,61 @@ jobs:
           path: ${{ runner.temp }}/ctest-linux.xml
           if-no-files-found: ignore
 
-  # Windows (MSVC) job: to be added separately under HID-29. Reuse the env
-  # header pins above and .github/scripts/check_ctest_junit.py with the
-  # GPU-free cases (ctest -L unit) as its expected list.
+  windows:
+    name: Windows (MSVC, core unit tests)
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Fetch pinned Clay and GLAD headers
+        shell: pwsh
+        run: |
+          $deps = Join-Path $env:RUNNER_TEMP 'deps'
+          $clay = Join-Path $deps 'clay/clay.h'
+          $glad = Join-Path $deps 'glad/glad/gl.h'
+          New-Item -ItemType Directory -Force (Split-Path $clay), (Split-Path $glad) | Out-Null
+          Invoke-WebRequest -Uri $env:CLAY_URL -OutFile $clay
+          Invoke-WebRequest -Uri $env:GLAD_URL -OutFile $glad
+          if ((Get-FileHash -LiteralPath $clay -Algorithm SHA256).Hash -ne $env:CLAY_SHA256) {
+            throw 'Clay header SHA-256 mismatch.'
+          }
+          if ((Get-FileHash -LiteralPath $glad -Algorithm SHA256).Hash -ne $env:GLAD_SHA256) {
+            throw 'GLAD header SHA-256 mismatch.'
+          }
+          "DEPS=$deps" >> $env:GITHUB_ENV
+
+      - name: Configure tests
+        shell: pwsh
+        run: >
+          cmake -S tests -B build/tests -G "Visual Studio 17 2022" -A x64
+          "-DGLASE_CLAY_INCLUDE_DIR=$env:DEPS/clay"
+          "-DGLASE_GLAD_INCLUDE_DIR=$env:DEPS/glad"
+          -DGLASE_TEST_RENDER=OFF -DGLASE_TEST_SYSTEM_FONT=OFF
+
+      - name: Build tests
+        run: cmake --build build/tests --config Debug
+
+      - name: Run tests
+        shell: pwsh
+        run: >
+          ctest --test-dir build/tests -C Debug -L '^unit$'
+          --output-on-failure --no-tests=error
+          --output-junit "$env:RUNNER_TEMP/ctest-windows.xml"
+
+      - name: Require all four tests to run
+        shell: pwsh
+        run: >
+          python -I .github/scripts/check_ctest_junit.py
+          "$env:RUNNER_TEMP/ctest-windows.xml"
+          unit.utf8 unit.measure unit.api unit.draw
+
+      - name: Upload the CTest report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ctest-windows
+          path: ${{ runner.temp }}/ctest-windows.xml
+          if-no-files-found: ignore
