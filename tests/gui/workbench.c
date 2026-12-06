@@ -120,7 +120,7 @@ static void file_columns(const char *name, const char *type, const char *size,
     CLAY({.layout.sizing.width = CLAY_SIZING_GROW(0)}) {
         label(name, font_size, ink, false);
     }
-    CLAY({.layout.sizing.width = CLAY_SIZING_FIXED(90)}) {
+    CLAY({.layout.sizing.width = CLAY_SIZING_FIXED(104)}) {
         label(type, font_size, muted, false);
     }
     CLAY({.layout.sizing.width = CLAY_SIZING_FIXED(55)}) {
@@ -147,7 +147,7 @@ static void file_list(const App *app, const Palette *p)
             },
             .border = {.color = p->line, .width = {.bottom = 1}}
         }) {
-            file_columns("Name", "Kind", "Size", 12, p->muted, p->muted);
+            file_columns("Name", "Kind", "Size", 13, p->muted, p->muted);
         }
         CLAY({
             .id = CLAY_ID("FileScroll"),
@@ -175,7 +175,7 @@ static void file_list(const App *app, const Palette *p)
                     .backgroundColor = fill,
                     .cornerRadius = CLAY_CORNER_RADIUS(6)
                 }) {
-                    file_columns(entry->name, entry->type, entry->size, 13,
+                    file_columns(entry->name, entry->type, entry->size, 14,
                                  p->ink, p->muted);
                 }
             }

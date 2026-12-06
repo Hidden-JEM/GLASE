@@ -8,6 +8,7 @@
 
 /* Test glyphs. Each row uses five bits, with room for descenders below. */
 enum { glyph_width = 5, glyph_height = 9, cell_width = 8, cell_height = 11 };
+enum { atlas_scale = 4, atlas_columns = 16 };
 
 static const unsigned char patterns[WORKBENCH_GLYPH_COUNT][glyph_height] = {
     ['!' - ' '] = {0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04},
@@ -86,9 +87,42 @@ static const unsigned char patterns[WORKBENCH_GLYPH_COUNT][glyph_height] = {
     ['z' - ' '] = {0x00, 0x00, 0x1f, 0x02, 0x04, 0x08, 0x1f, 0x00, 0x00},
 };
 
+static bool glyph_pixel(const unsigned char *rows, int x, int y)
+{
+    return x >= 0 && x < glyph_width && y >= 0 && y < glyph_height &&
+           (rows[y] & (16u >> x)) != 0;
+}
+
+static unsigned char glyph_coverage(const unsigned char *rows, int x, int y,
+                                    int sample_x, int sample_y)
+{
+    bool center = glyph_pixel(rows, x, y);
+    int dx = sample_x < atlas_scale / 2 ? -1 : 1;
+    int dy = sample_y < atlas_scale / 2 ? -1 : 1;
+    bool horizontal = glyph_pixel(rows, x + dx, y);
+    bool vertical = glyph_pixel(rows, x, y + dy);
+    if (horizontal == vertical && horizontal != center &&
+        (glyph_pixel(rows, x - dx, y) == center ||
+         glyph_pixel(rows, x, y - dy) == center)) {
+        /* Chamfer the corner where two matching neighbors meet. */
+        int corner_x = dx < 0 ? sample_x : atlas_scale - 1 - sample_x;
+        int corner_y = dy < 0 ? sample_y : atlas_scale - 1 - sample_y;
+        int distance = corner_x + corner_y;
+        if (distance == 0)
+            return horizontal ? 255 : 0;
+        if (distance == 1)
+            return horizontal ? 170 : 85;
+    }
+    return center ? 255 : 0;
+}
+
 bool workbench_create_font(Glase_Font *font, Glase_Glyph glyphs[WORKBENCH_GLYPH_COUNT])
 {
-    enum { width = WORKBENCH_GLYPH_COUNT * cell_width, height = cell_height };
+    enum {
+        atlas_rows = (WORKBENCH_GLYPH_COUNT + atlas_columns - 1) / atlas_columns,
+        width = atlas_columns * cell_width * atlas_scale,
+        height = atlas_rows * cell_height * atlas_scale
+    };
     unsigned char atlas[height][width] = {{0}};
 
     for (int i = 0; i < WORKBENCH_GLYPH_COUNT; ++i) {
@@ -110,11 +144,16 @@ bool workbench_create_font(Glase_Font *font, Glase_Glyph glyphs[WORKBENCH_GLYPH_
                 --last;
         }
         int visible = columns ? last - first + 1 : 0;
-        int x = i * cell_width + 1;
+        int x = (i % atlas_columns * cell_width + 1) * atlas_scale;
+        int y = (i / atlas_columns * cell_height + 1) * atlas_scale;
         for (int row = 0; row < glyph_height; ++row) {
             for (int column = 0; column < visible; ++column) {
-                if (rows[row] & (16u >> (first + column)))
-                    atlas[row + 1][x + column] = 255;
+                for (int sy = 0; sy < atlas_scale; ++sy) {
+                    for (int sx = 0; sx < atlas_scale; ++sx) {
+                        atlas[y + row * atlas_scale + sy][x + column * atlas_scale + sx] =
+                            glyph_coverage(rows, first + column, row, sx, sy);
+                    }
+                }
             }
         }
 
@@ -124,9 +163,9 @@ bool workbench_create_font(Glase_Font *font, Glase_Glyph glyphs[WORKBENCH_GLYPH_
             .offset_y = 1,
             .width = (float)visible,
             .height = (float)glyph_height,
-            .u0 = (float)x / width, .v0 = 1.0f / height,
-            .u1 = (float)(x + visible) / width,
-            .v1 = (float)(1 + glyph_height) / height
+            .u0 = (float)x / width, .v0 = (float)y / height,
+            .u1 = (float)(x + visible * atlas_scale) / width,
+            .v1 = (float)(y + glyph_height * atlas_scale) / height
         };
     }
 
@@ -135,10 +174,12 @@ bool workbench_create_font(Glase_Font *font, Glase_Glyph glyphs[WORKBENCH_GLYPH_
     if (!texture)
         return false;
     glBindTexture(GL_TEXTURE_2D, texture);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, width, height, 0, GL_RED,
                  GL_UNSIGNED_BYTE, atlas);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 2);
+    glGenerateMipmap(GL_TEXTURE_2D);
     glBindTexture(GL_TEXTURE_2D, 0);
     if (glGetError() != GL_NO_ERROR) {
         glDeleteTextures(1, &texture);
