@@ -67,22 +67,36 @@ static bool glase_system_glyph(Glase_System_Source *source, Glase_Glyph *glyph,
 
     MAT2 transform = {{0, 1}, {0, 0}, {0, 0}, {0, 1}};
     GLYPHMETRICS metrics;
-    unsigned char bitmap[GLASE_SYSTEM_CELL * GLASE_SYSTEM_CELL];
-    DWORD bytes = GetGlyphOutlineW(source->dc, index, GGO_GRAY8_BITMAP | GGO_GLYPH_INDEX,
-                                   &metrics, sizeof(bitmap), bitmap, &transform);
-    if (bytes == GDI_ERROR || metrics.gmBlackBoxX > GLASE_SYSTEM_CELL - 2 ||
-        metrics.gmBlackBoxY > GLASE_SYSTEM_CELL - 2)
+    const UINT format = GGO_GRAY8_BITMAP | GGO_GLYPH_INDEX;
+    /* Ask for the bitmap size first. A blank glyph such as a space has no
+     * bitmap: this query returns 0 for it, while a call that passes a buffer
+     * returns GDI_ERROR. */
+    DWORD bytes = GetGlyphOutlineW(source->dc, index, format, &metrics, 0, NULL, &transform);
+    if (bytes == GDI_ERROR)
         return false;
 
     glyph->advance = (float)metrics.gmCellIncX;
     glyph->offset_x = (float)metrics.gmptGlyphOrigin.x;
     glyph->offset_y = source->ascent - (float)metrics.gmptGlyphOrigin.y;
+    if (!bytes) {
+        /* GDI reports a 1x1 black box for a blank glyph. Nothing is drawn. */
+        glyph->width = 0;
+        glyph->height = 0;
+        return true;
+    }
+
+    unsigned char bitmap[GLASE_SYSTEM_CELL * GLASE_SYSTEM_CELL];
+    unsigned int row_bytes = (metrics.gmBlackBoxX + 3u) & ~3u;
+    if (metrics.gmBlackBoxX > GLASE_SYSTEM_CELL - 2 || metrics.gmBlackBoxY > GLASE_SYSTEM_CELL - 2 ||
+        bytes > sizeof(bitmap) || bytes < row_bytes * metrics.gmBlackBoxY)
+        return false;
+    if (GetGlyphOutlineW(source->dc, index, format, &metrics, bytes, bitmap,
+                         &transform) == GDI_ERROR)
+        return false;
+
     glyph->width = (float)metrics.gmBlackBoxX;
     glyph->height = (float)metrics.gmBlackBoxY;
-    unsigned int row_bytes = (metrics.gmBlackBoxX + 3u) & ~3u;
-    if (bytes && bytes < row_bytes * metrics.gmBlackBoxY)
-        return false;
-    for (unsigned int y = 0; bytes && y < metrics.gmBlackBoxY; ++y)
+    for (unsigned int y = 0; y < metrics.gmBlackBoxY; ++y)
         for (unsigned int x = 0; x < metrics.gmBlackBoxX; ++x)
             pixels[y * stride + x] = (unsigned char)(bitmap[y * row_bytes + x] * 255u / 64u);
     return true;
