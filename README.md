@@ -72,6 +72,13 @@ issued 4.
 
 The demo was verified with GLFW 3.3.6 on WSL and the pinned headers above.
 
+To try [system fonts](API.md#text-with-the-system-font), pass
+`-DGLASE_BUILD_SYSTEM_FONT_DEMO=ON` when configuring CMake and run
+`glase_system_font_demo`. The optional Linux backend uses the distro's
+Fontconfig and FreeType packages. FreeType offers the
+[FreeType License](https://freetype.org/license) as a permissive option.
+Windows uses GDI through the Windows SDK.
+
 ## Contributing
 
 Use [GitHub Issues](https://github.com/Hidden-JEM/GLASE/issues) to report a bug
