@@ -13,7 +13,7 @@ is unchanged. The GUI workbench remains a separate manual and `--check` test.
 | `unit.draw` | Clay and GLAD headers | Command dispatch: batches of up to 64 in Clay order, flushes before scissors and other commands, the README's 4-draw scene, scissor mapping, rounding, intersection, single-axis and unbalanced clips, nesting past 16 levels, radius clamping, border widths, glyph placement, and image UVs and tint |
 | `unit.system_glyphs` | Fontconfig and FreeType on Linux, GDI on Windows | The platform font backend without a GPU: space and no-break space keep their advance with an empty box and no pixels, visible glyphs fit their atlas cell, and every printable ASCII and Latin-1 code point except U+00AD is extracted |
 | `render.pixels` | GLFW and OpenGL 3.3 | Pixels for fills, blending order across batches, each rounded corner, borders, images and tint, text coverage, clipping, and layout-to-framebuffer scaling. It also checks that every documented piece of host state is restored and that hostile host state doesn't change the output |
-| `render.system_font` | Also Fontconfig and FreeType (Linux) | `glase_use_system_font`: preconditions, keeping the previous fonts on failure, a sorted ASCII and Latin-1 atlas with U+FFFD, Clay measurement, atlas reuse, restored unpack state, and visible text |
+| `render.system_font` | Also Fontconfig and FreeType on Linux, or GDI on Windows | `glase_use_system_font`: preconditions, keeping the previous fonts on failure (Linux only), a forced atlas upload failure that keeps any OpenGL error the host already had pending, a sorted ASCII and Latin-1 atlas with U+FFFD, Clay measurement, atlas reuse, restored unpack state, and visible text |
 
 The unit tests compile GLASE into the test file and replace GLAD's function
 pointers with a recording fake GL ([`common/fake_gl.h`](common/fake_gl.h)).
@@ -44,5 +44,6 @@ for only the tests that need no GPU. Pass `-DGLASE_TEST_RENDER=OFF` or
 
 The suite was verified on Linux with Mesa (llvmpipe) under Xvfb, GCC, GLFW
 3.3, and the unit tests built with AddressSanitizer and
-UndefinedBehaviorSanitizer. Windows and its native GDI system-font backend
-have not been verified. macOS is out of scope.
+UndefinedBehaviorSanitizer. `render.system_font` also builds on Windows
+against the GDI backend, but Windows results have not been verified here.
+macOS is out of scope.
