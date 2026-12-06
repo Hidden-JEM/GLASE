@@ -22,6 +22,14 @@
 #include <string.h>
 
 static bool clay_failed;
+static Clay_Vector2 scroll_delta;
+
+static void scroll_window(GLFWwindow *window, double x, double y)
+{
+    (void)window;
+    scroll_delta.x += (float)x;
+    scroll_delta.y += (float)y;
+}
 
 static void report_clay_error(Clay_ErrorData error)
 {
@@ -56,9 +64,22 @@ static Clay_RenderCommandArray layout_ui(Clay_Dimensions size)
                 .backgroundColor = { 42, 126, 112, 255 }
             }) {}
             CLAY({
-                .layout.sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0) },
-                .backgroundColor = { 222, 166, 72, 255 }
-            }) {}
+                .id = CLAY_ID("ScrollablePanel"),
+                .layout = {
+                    .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0) },
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM
+                },
+                .clip = { .vertical = true, .childOffset = Clay_GetScrollOffset() }
+            }) {
+                for (int i = 0; i < 20; ++i) {
+                    Clay_Color color = i % 2 ? (Clay_Color){ 167, 103, 51, 255 }
+                                             : (Clay_Color){ 222, 166, 72, 255 };
+                    CLAY({
+                        .layout.sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(48) },
+                        .backgroundColor = color
+                    }) {}
+                }
+            }
         }
     }
     return Clay_EndLayout();
@@ -72,8 +93,38 @@ static bool matches_pixel(int x, int y, int red, int green, int blue)
            abs(pixel[2] - blue) <= 2;
 }
 
+static bool check_nested_clips(const Glase_Renderer *renderer, int width, int height)
+{
+    Clay_RenderCommand commands[] = {
+        { .commandType = CLAY_RENDER_COMMAND_TYPE_SCISSOR_START,
+          .boundingBox = {10, 10, 50, 50}, .renderData.clip = {true, true} },
+        { .commandType = CLAY_RENDER_COMMAND_TYPE_SCISSOR_START,
+          .boundingBox = {30, 25, 50, 5}, .renderData.clip = {true, false} },
+        { .commandType = CLAY_RENDER_COMMAND_TYPE_RECTANGLE,
+          .boundingBox = {0, 0, 100, 100}, .renderData.rectangle.backgroundColor = {255, 0, 0, 255} },
+        { .commandType = CLAY_RENDER_COMMAND_TYPE_SCISSOR_END },
+        { .commandType = CLAY_RENDER_COMMAND_TYPE_RECTANGLE,
+          .boundingBox = {0, 40, 100, 30}, .renderData.rectangle.backgroundColor = {0, 255, 0, 255} },
+        { .commandType = CLAY_RENDER_COMMAND_TYPE_SCISSOR_END },
+        { .commandType = CLAY_RENDER_COMMAND_TYPE_RECTANGLE,
+          .boundingBox = {70, 70, 30, 30}, .renderData.rectangle.backgroundColor = {0, 0, 255, 255} }
+    };
+    int count = (int)(sizeof(commands) / sizeof(commands[0]));
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glase_draw(renderer, (Clay_RenderCommandArray){ count, count, commands },
+               (Clay_Dimensions){100, 100}, width, height);
+    return !glIsEnabled(GL_SCISSOR_TEST) &&
+           matches_pixel(width * 4 / 10, height * 8 / 10, 255, 0, 0) &&
+           matches_pixel(width * 2 / 10, height * 8 / 10, 0, 0, 0) &&
+           matches_pixel(width * 7 / 10, height * 8 / 10, 0, 0, 0) &&
+           matches_pixel(width * 2 / 10, height / 2, 0, 255, 0) &&
+           matches_pixel(width * 2 / 10, height * 35 / 100, 0, 0, 0) &&
+           matches_pixel(width * 8 / 10, height / 5, 0, 0, 255);
+}
+
 static bool draw_frame(GLFWwindow *window, const Glase_Renderer *renderer,
-                       bool check, float layout_scale)
+                       bool check, float layout_scale, float delta_time)
 {
     int width, height, framebuffer_width, framebuffer_height;
     glfwGetWindowSize(window, &width, &height);
@@ -82,6 +133,13 @@ static bool draw_frame(GLFWwindow *window, const Glase_Renderer *renderer,
         return !check;
 
     Clay_Dimensions size = { width * layout_scale, height * layout_scale };
+    double pointer_x, pointer_y;
+    glfwGetCursorPos(window, &pointer_x, &pointer_y);
+    Clay_SetPointerState((Clay_Vector2){ (float)pointer_x * layout_scale,
+                                       (float)pointer_y * layout_scale },
+                        glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS);
+    Clay_UpdateScrollContainers(false, scroll_delta, delta_time);
+    scroll_delta = (Clay_Vector2){0};
     Clay_RenderCommandArray commands = layout_ui(size);
 
     glDisable(GL_SCISSOR_TEST);
@@ -104,11 +162,16 @@ static bool draw_frame(GLFWwindow *window, const Glase_Renderer *renderer,
         int header_y = framebuffer_height - 1 -
                        (int)(40 * framebuffer_height / size.height);
         int body_y = framebuffer_height / 2;
+        int row_y = framebuffer_height - 1 -
+                    (int)(105 * framebuffer_height / size.height);
+        int below_panel = (int)(12 * framebuffer_height / size.height);
         if (!matches_pixel(6, 6, 255, 0, 0) ||
             !matches_pixel(18, 6, 0, 0, 255) ||
             !matches_pixel(framebuffer_width / 2, header_y, 51, 98, 184) ||
             !matches_pixel(framebuffer_width / 5, body_y, 42, 126, 112) ||
-            !matches_pixel(framebuffer_width / 2, body_y, 222, 166, 72) ||
+            !matches_pixel(framebuffer_width / 2, row_y, 222, 166, 72) ||
+            !matches_pixel(framebuffer_width / 2, below_panel, 15, 20, 28) ||
+            !check_nested_clips(renderer, framebuffer_width, framebuffer_height) ||
             glGetError() != GL_NO_ERROR) {
             fprintf(stderr, "GLASE frame check failed at %dx%d.\n", width, height);
             return false;
@@ -158,6 +221,7 @@ int main(int argc, char **argv)
         goto cleanup;
     }
     glfwSwapInterval(check ? 0 : 1);
+    glfwSetScrollCallback(window, scroll_window);
 
     uint32_t capacity = Clay_MinMemorySize();
     clay_memory = malloc(capacity);
@@ -171,7 +235,7 @@ int main(int argc, char **argv)
 
     if (check) {
         glfwPollEvents();
-        if (!draw_frame(window, &renderer, true, 1.0f))
+        if (!draw_frame(window, &renderer, true, 1.0f, 0.0f))
             goto cleanup;
         glfwSetWindowSize(window, 640, 400);
         double deadline = glfwGetTime() + 2;
@@ -188,15 +252,31 @@ int main(int argc, char **argv)
             fprintf(stderr, "The demo window did not resize.\n");
             goto cleanup;
         }
-        if (!draw_frame(window, &renderer, true, 1.0f) ||
-            !draw_frame(window, &renderer, true, 0.5f))
+        if (!draw_frame(window, &renderer, true, 1.0f, 0.0f) ||
+            !draw_frame(window, &renderer, true, 0.5f, 0.0f))
             goto cleanup;
-        puts("GLASE frame checks passed on first draw, after resize, and with scaled layout.");
+
+        Clay_ElementId panel_id = CLAY_ID("ScrollablePanel");
+        Clay_ElementData panel = Clay_GetElementData(panel_id);
+        Clay_SetPointerState((Clay_Vector2){panel.boundingBox.x + 5,
+                                           panel.boundingBox.y + 5}, false);
+        scroll_window(window, 0, -1);
+        Clay_UpdateScrollContainers(false, scroll_delta, 1.0f / 60.0f);
+        Clay_ScrollContainerData scroll = Clay_GetScrollContainerData(panel_id);
+        if (!panel.found || !scroll.found || scroll.scrollPosition->y >= 0.0f) {
+            fprintf(stderr, "GLASE demo scroll input check failed.\n");
+            goto cleanup;
+        }
+        puts("GLASE frame, nested clipping, and scroll input checks passed.");
     } else {
+        double previous_frame = glfwGetTime();
         while (!glfwWindowShouldClose(window)) {
             glfwPollEvents();
-            if (!draw_frame(window, &renderer, false, 1.0f))
+            double now = glfwGetTime();
+            if (!draw_frame(window, &renderer, false, 1.0f,
+                            (float)(now - previous_frame)))
                 goto cleanup;
+            previous_frame = now;
         }
     }
     result = EXIT_SUCCESS;
