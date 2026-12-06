@@ -10,12 +10,17 @@
  *  - covers printable ASCII and Latin-1 with a replacement glyph
  *  - reuses the atlas until glase_destroy
  *  - a failed atlas upload keeps the previous fonts and any host GL error
- * Linux only: the failure case points Fontconfig at an empty configuration.
+ * Runs on Linux (Fontconfig and FreeType) and Windows (GDI). The
+ * missing-font case is Linux only: it points Fontconfig at an empty
+ * configuration. Every other case, including the forced atlas upload
+ * failure, runs on both.
  */
 #define GLASE_ENABLE_SYSTEM_FONTS
 #include "../common/render_prelude.h"
 
+#ifdef __linux__
 #include <unistd.h>
+#endif
 
 static Glase_Renderer renderer;
 static void *clay_memory;
@@ -71,6 +76,7 @@ static void requires_initialized_renderer_and_clay(void)
     CHECK(renderer.system_font == NULL);
 }
 
+#ifdef __linux__
 static void failure_keeps_previous_fonts(void)
 {
     /* An empty Fontconfig configuration has no fonts to match. */
@@ -112,6 +118,7 @@ static void failure_keeps_previous_fonts(void)
         glase_init(&renderer, e, sizeof(e));
     }
 }
+#endif
 
 /* Forced atlas upload failure (HID-22). The wrapper hands the real driver an
  * invalid width, so the driver itself raises GL_INVALID_VALUE. */
@@ -366,7 +373,9 @@ int main(void)
         return 1;
     }
     CHECK_RUN(requires_initialized_renderer_and_clay);
+#ifdef __linux__
     CHECK_RUN(failure_keeps_previous_fonts);
+#endif
     CHECK_RUN(failed_upload_keeps_fonts_and_host_errors);
     CHECK_RUN(builds_sorted_latin1_atlas);
     CHECK_RUN(registers_measurement_on_clay);
