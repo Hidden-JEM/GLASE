@@ -152,18 +152,6 @@ static void destroy_releases_once_and_clears_fonts(void)
     CHECK_INT(fake_gl.programs_deleted, 1);
 }
 
-static void destroy_frees_system_font_atlas(void)
-{
-    fake_gl_install();
-    Glase_Renderer r = fake_renderer();
-    r.system_font = (Glase_Font *)calloc(1, sizeof(Glase_Font));
-    r.system_font->texture = 99;
-    glase_set_fonts(&r, r.system_font, 1);
-    glase_destroy(&r);                         /* ASan reports a leak if not freed */
-    CHECK_INT(fake_gl.textures_deleted, 1);
-    CHECK(r.system_font == NULL && r.fonts == NULL);
-}
-
 static void draw_skips_without_gl_calls(void)
 {
     fake_gl_install();
@@ -240,7 +228,6 @@ int main(void)
     CHECK_RUN(init_without_glad_fails_cleanly);
     CHECK_RUN(init_failures_release_everything);
     CHECK_RUN(destroy_releases_once_and_clears_fonts);
-    CHECK_RUN(destroy_frees_system_font_atlas);
     CHECK_RUN(draw_skips_without_gl_calls);
     CHECK_RUN(unsupported_commands_draw_nothing);
     CHECK_RUN(draw_uses_full_framebuffer_viewport_and_restores_it);

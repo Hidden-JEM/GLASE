@@ -192,13 +192,15 @@ bool glase_init(Glase_Renderer *renderer, char *error, int error_capacity)
     return true;
 }
 
+#ifdef GLASE_ENABLE_SYSTEM_FONTS
+static void glase_release_system_font(Glase_Renderer *renderer);
+#endif
+
 void glase_destroy(Glase_Renderer *renderer)
 {
-    if (renderer->system_font) {
-        glDeleteTextures(1, &renderer->system_font->texture);
-        free(renderer->system_font);
-        renderer->system_font = NULL;
-    }
+#ifdef GLASE_ENABLE_SYSTEM_FONTS
+    glase_release_system_font(renderer);
+#endif
     if (renderer->vertex_array)
         glDeleteVertexArrays(1, &renderer->vertex_array);
     if (renderer->program)

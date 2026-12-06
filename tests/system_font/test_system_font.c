@@ -123,6 +123,17 @@ static void failure_keeps_previous_fonts(void)
 /* Forced atlas upload failure (HID-22). The wrapper hands the real driver an
  * invalid width, so the driver itself raises GL_INVALID_VALUE. */
 static PFNGLTEXIMAGE2DPROC real_tex_image_2d;
+static PFNGLDELETETEXTURESPROC real_delete_textures;
+static GLsizei deleted_texture_count;
+static GLuint last_deleted_texture;
+
+static void GLAD_API_PTR count_deleted_textures(GLsizei count, const GLuint *textures)
+{
+    deleted_texture_count += count;
+    if (count > 0)
+        last_deleted_texture = textures[count - 1];
+    real_delete_textures(count, textures);
+}
 
 static void GLAD_API_PTR failing_tex_image_2d(GLenum target, GLint level, GLint internal_format,
                                              GLsizei width, GLsizei height, GLint border,
@@ -171,7 +182,14 @@ static void failed_upload_keeps_fonts_and_host_errors(void)
     glPixelStorei(GL_UNPACK_ALIGNMENT, 8);
 
     char error[256] = {0};
+    deleted_texture_count = 0;
+    real_delete_textures = glad_glDeleteTextures;
+    glad_glDeleteTextures = count_deleted_textures;
     CHECK(!use_system_font_with_failing_upload(error, sizeof(error)));
+    glad_glDeleteTextures = real_delete_textures;
+    CHECK_INT(deleted_texture_count, 1);
+    CHECK(last_deleted_texture != 0 && last_deleted_texture != host_texture);
+    CHECK(!glIsTexture(last_deleted_texture) && glIsTexture(host_texture));
     CHECK_STR_CONTAINS(error, "upload");
     CHECK(renderer.fonts == &custom_font && renderer.font_count == 1);
     CHECK(renderer.system_font == NULL);
@@ -287,9 +305,23 @@ static void reuses_atlas_until_destroy(void)
     CHECK(renderer.system_font && renderer.system_font->texture == texture);
     stop_clay();
 
+    Glase_Font host_font = custom_font;
+    glGenTextures(1, &host_font.texture);
+    glBindTexture(GL_TEXTURE_2D, host_font.texture);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glase_set_fonts(&renderer, &host_font, 1);
+    deleted_texture_count = 0;
+    real_delete_textures = glad_glDeleteTextures;
+    glad_glDeleteTextures = count_deleted_textures;
     glase_destroy(&renderer);
+    glase_destroy(&renderer);
+    glad_glDeleteTextures = real_delete_textures;
+    CHECK_INT(deleted_texture_count, 1);
+    CHECK_INT(last_deleted_texture, texture);
     CHECK(!glIsTexture(texture));
     CHECK(renderer.system_font == NULL && renderer.fonts == NULL);
+    CHECK(glIsTexture(host_font.texture));
+    glDeleteTextures(1, &host_font.texture);
     char error[256];
     CHECK(glase_init(&renderer, error, sizeof(error)));
 }
