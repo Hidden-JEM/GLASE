@@ -58,6 +58,16 @@ draw.
 
 The demo was verified with GLFW 3.3.6 on WSL and the pinned headers above.
 
+## Contributing
+
+Use [GitHub Issues](https://github.com/Hidden-JEM/GLASE/issues) to report a bug
+or propose a change. To contribute from a fork, use a branch name of your choice
+and open a pull request against `main`. If it fixes an existing GitHub issue,
+include `Fixes #123` in the PR description with the actual issue number.
+
+Use `dev/HID-<issue>-<summary>` for development branches in the GLASE
+repository and `rel/<product>-v<major>.<minor>.<patch>` for release branches.
+
 ## Licenses
 
 - GLASE uses the [MIT license](LICENSE).

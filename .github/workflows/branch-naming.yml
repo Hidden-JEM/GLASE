@@ -12,6 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Validate source branch
+        if: ${{ github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id }}
         shell: bash
         env:
           BRANCH_NAME: ${{ github.head_ref }}
