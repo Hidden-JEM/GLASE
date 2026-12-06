@@ -581,6 +581,108 @@ static void image_skipped_without_texture(void)
     teardown();
 }
 
+/* ---- Command scanning and dispatch (HID-34) ------------------------------- */
+
+static void scan_reports_clip_depth_and_texture_use(void)
+{
+    setup();
+    Clay_RenderCommand commands[] = {
+        test_scissor_end(),                         /* stray end doesn't go negative */
+        test_scissor(0, 0, 10, 10, true, true),
+        test_scissor(0, 0, 10, 10, true, true),
+        test_scissor_end(),
+        test_scissor(0, 0, 10, 10, true, true),
+        test_scissor(0, 0, 10, 10, true, true),
+        test_rect(0, 0, 1, 1, 1, 1, 1, 255),
+    };
+    Glase_Command_Scan scan = glase_scan_commands(&renderer,
+                                                  test_commands(commands, TEST_COUNT(commands)));
+    CHECK_INT(scan.max_clip_depth, 3);
+    CHECK(!scan.uses_textures);
+
+    Clay_RenderCommand text = text_command("A", 10, 0);
+    scan = glase_scan_commands(&renderer, test_commands(&text, 1));
+    CHECK(!scan.uses_textures);                     /* no fonts registered */
+    Glase_Font font = test_font();
+    glase_set_fonts(&renderer, &font, 1);
+    scan = glase_scan_commands(&renderer, test_commands(&text, 1));
+    CHECK(scan.uses_textures);
+
+    Clay_RenderCommand image;
+    memset(&image, 0, sizeof image);
+    image.commandType = CLAY_RENDER_COMMAND_TYPE_IMAGE;
+    glase_set_fonts(&renderer, NULL, 0);
+    scan = glase_scan_commands(&renderer, test_commands(&image, 1));
+    CHECK(scan.uses_textures);
+    teardown();
+}
+
+static void intersect_clip_handles_axes_and_floating_roots(void)
+{
+    Glase_Clip parent = {10, 20, 90, 80};
+    Clay_BoundingBox box = {0, 0, 50, 50};
+    Clay_Dimensions layout = test_size(100, 100);
+    Clay_ClipRenderData both = {true, true}, horizontal = {true, false},
+                        vertical = {false, true}, floating = {false, false};
+
+    Glase_Clip c = glase_intersect_clip(parent, box, both, layout, 100, 100);
+    CHECK(c.left == 10 && c.top == 20 && c.right == 50 && c.bottom == 50);
+    c = glase_intersect_clip(parent, box, horizontal, layout, 100, 100);
+    CHECK(c.left == 10 && c.top == 20 && c.right == 50 && c.bottom == 80);
+    c = glase_intersect_clip(parent, box, vertical, layout, 100, 100);
+    CHECK(c.left == 10 && c.top == 20 && c.right == 90 && c.bottom == 50);
+    /* Clay's floating-root scissors omit both flags and clip both axes. */
+    c = glase_intersect_clip(parent, box, floating, layout, 100, 100);
+    CHECK(c.left == 10 && c.top == 20 && c.right == 50 && c.bottom == 50);
+    /* Disjoint boxes collapse to an empty clip, never a negative size. */
+    Clay_BoundingBox outside = {95, 85, 5, 5};
+    c = glase_intersect_clip(parent, outside, both, layout, 100, 100);
+    CHECK(c.right == c.left && c.bottom == c.top);
+    /* Layout units scale to framebuffer pixels. */
+    c = glase_intersect_clip((Glase_Clip){0, 0, 200, 300}, box, both, layout, 200, 300);
+    CHECK(c.left == 0 && c.top == 0 && c.right == 100 && c.bottom == 150);
+}
+
+static void unknown_commands_draw_nothing_and_keep_order(void)
+{
+    setup();
+    Clay_RenderCommand none, custom, unknown;
+    memset(&none, 0, sizeof none);
+    none.commandType = CLAY_RENDER_COMMAND_TYPE_NONE;
+    custom = none;
+    custom.commandType = CLAY_RENDER_COMMAND_TYPE_CUSTOM;
+    custom.boundingBox.width = custom.boundingBox.height = 10;
+    unknown = custom;
+    unknown.commandType = (Clay_RenderCommandType)99;
+    Clay_RenderCommand commands[] = {
+        test_rect(0, 0, 10, 10, 255, 0, 0, 128),
+        none,
+        test_scissor(0, 0, 50, 50, true, true),
+        test_rect(1, 0, 10, 10, 0, 255, 0, 128),
+        custom,
+        test_rect(2, 0, 10, 10, 0, 0, 255, 128),
+        unknown,
+        test_scissor_end(),
+        test_rect(3, 0, 10, 10, 255, 255, 0, 128),
+    };
+    draw(commands, TEST_COUNT(commands), 100, 100, 100, 100);
+    /* Every fill is drawn once, in Clay's order, with its own scissor. */
+    int seen = 0;
+    for (int d = 0; d < fake_gl.draw_count; ++d) {
+        const Fake_Draw *x = &fake_gl.draws[d];
+        CHECK(x->instanced);
+        for (int i = 0; i < x->instances; ++i, ++seen) {
+            CHECK_NEAR(x->batch_boxes[i][0], seen, 0);
+            CHECK_INT(x->scissor_enabled, seen == 1 || seen == 2);
+            if (seen == 1 || seen == 2)
+                CHECK_SCISSOR(*x, 0, 50, 50, 50);
+        }
+    }
+    CHECK_INT(seen, 4);
+    CHECK(!fake_gl.scissor_enabled);
+    teardown();
+}
+
 int main(void)
 {
     CHECK_RUN(batches_split_at_64);
@@ -604,5 +706,8 @@ int main(void)
     CHECK_RUN(text_skipped_when_not_drawable);
     CHECK_RUN(image_uses_descriptor_uvs_and_tint);
     CHECK_RUN(image_skipped_without_texture);
+    CHECK_RUN(scan_reports_clip_depth_and_texture_use);
+    CHECK_RUN(intersect_clip_handles_axes_and_floating_roots);
+    CHECK_RUN(unknown_commands_draw_nothing_and_keep_order);
     return check_finish("draw");
 }
