@@ -26,8 +26,46 @@ the GLAD declarations without emitting the implementation again.
 GLASE draws rectangle fills and borders with per-corner radii, per-side border
 widths, and alpha. It applies nested Clay scissor commands in order and restores
 the host's scissor box and enable state after drawing. Use a single viewport
-and color draw buffer with global blend factors and equations. Text and images
-are future work.
+and color draw buffer with global blend factors and equations. Images are future
+work.
+
+## Language and graphics compatibility
+
+The following configurations were verified with GCC 11.4 on WSL using strict
+language modes and Clay v0.14.
+
+| Host language | Integration | Verification |
+| --- | --- | --- |
+| C99 | Include Clay and GLASE directly in C. | Built and ran the demo checks. |
+| C++20 | Include Clay and GLASE directly in C++. | Built and ran a two-translation-unit consumer. |
+| C90, C++98, C++11 | Compile Clay and GLASE in a separate C translation unit and expose a C interface to the host. | Each host ran the demo checks through a C entry point. |
+
+Clay v0.14's header rejects strict C++11 and C++17 compilation with GCC. For
+those applications, keep the Clay and GLASE headers in the C translation unit
+and declare the interface with `extern "C"` on the C++ side. The tests verify
+language modes on GCC 11.4. Older compiler releases and native Windows builds
+still need verification.
+
+The drawing code requires an OpenGL 3.3 core context and GLAD 2. The GLFW and
+CMake prerequisites below apply to building the example.
+
+## Draw text
+
+Supply a `Glase_Font` table indexed by Clay's `fontId`. Each font describes a
+host-owned OpenGL coverage atlas, its nominal size and natural line height,
+and glyphs sorted by Unicode code point. Glyph geometry, advance, and offsets
+use the nominal font units. Glyph UVs identify the top-left and bottom-right
+positions in the atlas, and the shader reads coverage from the red channel.
+Keep the atlas and glyph table valid during layout and drawing.
+
+Register the table with `glase_set_fonts` and use
+`Clay_SetMeasureTextFunction(glase_measure_text, &renderer)`. Measurement and
+drawing use the same advances, font size, and letter spacing. The renderer
+draws Clay's wrapped lines in order with the active clip. It supports UTF-8
+code-point lookup and uses U+FFFD for missing glyphs when supplied. Shaping,
+kerning, bidirectional layout, and atlas generation are outside this text path.
+The demo builds a small bitmap atlas. Hosts can generate a larger atlas with a
+tool such as FreeType without adding a font library dependency to GLASE.
 
 ## Build the GLFW demo
 
@@ -53,11 +91,13 @@ cmake --build build
 ```
 
 Use the path to `glase_demo.exe` on Windows (usually `build/Debug/glase_demo.exe` with a
-multi-config generator). Scroll over the striped panel with the mouse wheel.
-The check opens a window and samples UI pixels on the
+multi-config generator). Run without `--check` to keep the demo open and see the
+GLASE TEXT title. Scroll over the striped panel with the mouse wheel.
+The check opens a window briefly and samples UI pixels on the
 first frame, after a resize, and with layout dimensions scaled independently of
-the framebuffer. It checks rounded corners, border widths, nested clip
-intersections, host scissor restoration, and scroll input.
+the framebuffer. It checks text measurement, wrapping, alpha and clipping,
+rounded corners, border widths, nested clip intersections, host scissor
+restoration, and scroll input.
 
 The demo was verified with GLFW 3.3.6 on WSL and the pinned headers above.
 

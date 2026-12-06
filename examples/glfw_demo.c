@@ -21,6 +21,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "demo_font.h"
+
 static bool clay_failed;
 static Clay_Vector2 scroll_delta;
 
@@ -50,14 +52,23 @@ static Clay_RenderCommandArray layout_ui(Clay_Dimensions size)
         }
     }) {
         CLAY({
-            .layout.sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(52) },
+            .layout = {
+                .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(52) },
+                .padding.left = 24,
+                .childAlignment.y = CLAY_ALIGN_Y_CENTER
+            },
             .backgroundColor = { 51, 98, 184, 255 },
             .cornerRadius = { .topLeft = 18, .topRight = 10, .bottomRight = 14 },
             .border = {
                 .color = { 122, 173, 255, 255 },
                 .width = { .left = 5, .right = 10, .top = 3, .bottom = 7 }
             }
-        }) {}
+        }) {
+            CLAY_TEXT(CLAY_STRING("GLASE TEXT"), CLAY_TEXT_CONFIG({
+                .fontSize = 20,
+                .textColor = {255, 255, 255, 255}
+            }));
+        }
         CLAY({
             .layout = {
                 .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0) },
@@ -170,7 +181,91 @@ static bool check_shapes(const Glase_Renderer *renderer, int width, int height)
            matches_layout_pixel(50, 78, width, height, 0, 0, 0);
 }
 
-static bool draw_frame(GLFWwindow *window, const Glase_Renderer *renderer,
+static bool check_text(Glase_Renderer *renderer, int width, int height)
+{
+    /* The string slice deliberately has no trailing NUL. */
+    const char letters[] = {'L', ' ', 'E'};
+    Clay_StringSlice text = { .length = 3, .chars = letters };
+    Clay_TextElementConfig config = { .fontSize = 16, .letterSpacing = 2 };
+    Clay_Dimensions measured = glase_measure_text(text, &config, renderer);
+    Clay_StringSlice missing = { .length = 2, .chars = "\xc3\xa9" };
+    Clay_Dimensions fallback = glase_measure_text(missing, &config, renderer);
+    if (measured.width != 36 || measured.height != 18 || fallback.width != 12)
+        return false;
+
+    Clay_RenderCommand commands[] = {
+        { .commandType = CLAY_RENDER_COMMAND_TYPE_SCISSOR_START,
+          .boundingBox = {0, 0, 100, 30}, .renderData.clip = {false, true} },
+        { .commandType = CLAY_RENDER_COMMAND_TYPE_TEXT,
+          .boundingBox = {20, 20, 30, 45},
+          .renderData.text = {
+              .stringContents = {.length = 1, .chars = letters},
+              .fontSize = 40, .textColor = {255, 0, 0, 128}
+          } },
+        { .commandType = CLAY_RENDER_COMMAND_TYPE_SCISSOR_END }
+    };
+    int count = (int)(sizeof(commands) / sizeof(commands[0]));
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glActiveTexture(GL_TEXTURE1);
+    glase_draw(renderer, (Clay_RenderCommandArray){count, count, commands},
+               (Clay_Dimensions){100, 100}, width, height);
+    GLint active, unit_zero_texture;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &unit_zero_texture);
+    return active == GL_TEXTURE1 && unit_zero_texture == 0 &&
+           matches_layout_pixel(22, 27, width, height, 128, 0, 0) &&
+           matches_layout_pixel(32, 27, width, height, 0, 0, 0) &&
+           matches_layout_pixel(22, 32, width, height, 0, 0, 0);
+}
+
+static bool check_wrapping(void)
+{
+    Clay_SetLayoutDimensions((Clay_Dimensions){100, 100});
+    Clay_BeginLayout();
+    CLAY({ .layout.sizing = { CLAY_SIZING_FIXED(36), CLAY_SIZING_GROW(0) } }) {
+        CLAY_TEXT(CLAY_STRING("GLASE TEXT"), CLAY_TEXT_CONFIG({
+            .fontSize = 8, .textColor = {255, 255, 255, 255}
+        }));
+    }
+    Clay_RenderCommandArray commands = Clay_EndLayout();
+    int lines = 0;
+    for (int i = 0; i < commands.length; ++i) {
+        const Clay_RenderCommand *command = &commands.internalArray[i];
+        if (command->commandType == CLAY_RENDER_COMMAND_TYPE_TEXT) {
+            if (command->boundingBox.width > 36)
+                return false;
+            ++lines;
+        }
+    }
+    return !clay_failed && lines == 2;
+}
+
+static bool check_demo_label(Clay_RenderCommandArray commands, Clay_Dimensions size,
+                             int framebuffer_width, int framebuffer_height)
+{
+    for (int i = 0; i < commands.length; ++i) {
+        const Clay_RenderCommand *command = &commands.internalArray[i];
+        if (command->commandType != CLAY_RENDER_COMMAND_TYPE_TEXT)
+            continue;
+        Clay_StringSlice text = command->renderData.text.stringContents;
+        if (text.length != 10 || memcmp(text.chars, "GLASE TEXT", 10) != 0)
+            continue;
+
+        /* Sample the center of a covered pixel in the first row of G. */
+        float scale = command->renderData.text.fontSize / 8.0f;
+        int x = (int)((command->boundingBox.x + 2.5f * scale) *
+                      framebuffer_width / size.width);
+        int y = framebuffer_height - 1 -
+                (int)((command->boundingBox.y + 1.5f * scale) *
+                      framebuffer_height / size.height);
+        return matches_pixel(x, y, 255, 255, 255);
+    }
+    return false;
+}
+
+static bool draw_frame(GLFWwindow *window, Glase_Renderer *renderer,
                        bool check, float layout_scale, float delta_time)
 {
     int width, height, framebuffer_width, framebuffer_height;
@@ -189,7 +284,14 @@ static bool draw_frame(GLFWwindow *window, const Glase_Renderer *renderer,
     scroll_delta = (Clay_Vector2){0};
     Clay_RenderCommandArray commands = layout_ui(size);
 
+    /* Run temporary pixel fixtures before drawing the frame we will present. */
     glDisable(GL_SCISSOR_TEST);
+    if (check && (!check_nested_clips(renderer, framebuffer_width, framebuffer_height) ||
+                  !check_shapes(renderer, framebuffer_width, framebuffer_height) ||
+                  !check_text(renderer, framebuffer_width, framebuffer_height))) {
+        fprintf(stderr, "GLASE pixel fixture failed at %dx%d.\n", width, height);
+        return false;
+    }
     glClearColor(0.06f, 0.08f, 0.11f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
 
@@ -214,12 +316,11 @@ static bool draw_frame(GLFWwindow *window, const Glase_Renderer *renderer,
         int below_panel = (int)(12 * framebuffer_height / size.height);
         if (!matches_pixel(6, 6, 255, 0, 0) ||
             !matches_pixel(18, 6, 0, 0, 255) ||
-            !matches_pixel(framebuffer_width / 2, header_y, 51, 98, 184) ||
+            !matches_pixel(framebuffer_width * 3 / 4, header_y, 51, 98, 184) ||
             !matches_pixel(framebuffer_width / 5, body_y, 42, 126, 112) ||
             !matches_pixel(framebuffer_width / 2, row_y, 222, 166, 72) ||
             !matches_pixel(framebuffer_width / 2, below_panel, 15, 20, 28) ||
-            !check_nested_clips(renderer, framebuffer_width, framebuffer_height) ||
-            !check_shapes(renderer, framebuffer_width, framebuffer_height) ||
+            !check_demo_label(commands, size, framebuffer_width, framebuffer_height) ||
             glGetError() != GL_NO_ERROR) {
             fprintf(stderr, "GLASE frame check failed at %dx%d.\n", width, height);
             return false;
@@ -256,6 +357,8 @@ int main(int argc, char **argv)
 
     int result = EXIT_FAILURE;
     Glase_Renderer renderer = {0};
+    Glase_Glyph demo_glyphs[demo_letter_count];
+    Glase_Font demo_font = {0};
     void *clay_memory = NULL;
     char error[1024];
 
@@ -280,6 +383,13 @@ int main(int argc, char **argv)
     Clay_Initialize(Clay_CreateArenaWithCapacityAndMemory(capacity, clay_memory),
                     (Clay_Dimensions){ 960, 540 },
                     (Clay_ErrorHandler){ .errorHandlerFunction = report_clay_error });
+    demo_font = demo_create_font(demo_glyphs);
+    if (!demo_font.texture || glGetError() != GL_NO_ERROR) {
+        fprintf(stderr, "Could not create the demo font atlas.\n");
+        goto cleanup;
+    }
+    glase_set_fonts(&renderer, &demo_font, 1);
+    Clay_SetMeasureTextFunction(glase_measure_text, &renderer);
 
     if (check) {
         glfwPollEvents();
@@ -315,7 +425,11 @@ int main(int argc, char **argv)
             fprintf(stderr, "GLASE demo scroll input check failed.\n");
             goto cleanup;
         }
-        puts("GLASE frame, shape, nested clipping, and scroll input checks passed.");
+        if (!check_wrapping()) {
+            fprintf(stderr, "GLASE text wrapping check failed.\n");
+            goto cleanup;
+        }
+        puts("GLASE frame, text, shape, nested clipping, and scroll input checks passed.");
     } else {
         double previous_frame = glfwGetTime();
         while (!glfwWindowShouldClose(window)) {
@@ -332,6 +446,8 @@ int main(int argc, char **argv)
 cleanup:
     free(clay_memory);
     glase_destroy(&renderer);
+    if (demo_font.texture)
+        glDeleteTextures(1, &demo_font.texture);
     glfwDestroyWindow(window);
     glfwTerminate();
     return result;
