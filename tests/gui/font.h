@@ -9,7 +9,6 @@
 
 enum { WORKBENCH_GLYPH_COUNT = 95 };
 
-bool workbench_load_font(const char *path, Glase_Font *font,
-                         Glase_Glyph glyphs[WORKBENCH_GLYPH_COUNT]);
+bool workbench_create_font(Glase_Font *font, Glase_Glyph glyphs[WORKBENCH_GLYPH_COUNT]);
 
 #endif

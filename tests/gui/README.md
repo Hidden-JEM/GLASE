@@ -16,9 +16,9 @@ interface.
 ## Build and run
 
 Use the OpenGL, GLFW, Clay v0.14, and GLAD 2 prerequisites from the
-[project README](../../README.md). Also install the FreeType development
-package and provide a TrueType or OpenType font file. Only this test
-application uses FreeType. It builds a small glyph atlas at runtime.
+[project README](../../README.md). Workbench builds its glyph atlas at
+runtime from small bitmap patterns in `font.c`. It runs without a font
+library or a system font file.
 
 From the GLASE repository root:
 
@@ -27,14 +27,13 @@ cmake -S tests/gui -B build/gui-tests \
   -DGLASE_CLAY_INCLUDE_DIR=/path/to/clay-include \
   -DGLASE_GLAD_INCLUDE_DIR=/path/to/glad-include
 cmake --build build/gui-tests
-./build/gui-tests/glase_gui_tests /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+./build/gui-tests/glase_gui_tests
 ```
 
-Replace the font path with an installed font on your system. On Windows, use
-the path to `glase_gui_tests.exe`, usually under `build/gui-tests/Debug` with
-a multi-config generator.
+On Windows, use the path to `glase_gui_tests.exe`, usually under
+`build/gui-tests/Debug` with a multi-config generator.
 
 Append `--check` to render both views, exercise the location picker, file
 selection, and settings, then exit. The check verifies output pixels, a
-window resize, and the effects of the settings on the file view. Without the flag, the window
-stays open for manual testing.
+window resize, and the effects of the settings on the file view. Without the
+flag, the window stays open for manual testing.

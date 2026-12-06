@@ -473,9 +473,9 @@ static bool check_examples(App *app, GLFWwindow *window)
 
 int main(int argc, char **argv)
 {
-    bool check = argc == 3 && strcmp(argv[2], "--check") == 0;
-    if (!(argc == 2 || check)) {
-        fprintf(stderr, "Usage: %s PATH_TO_FONT [--check]\n", argv[0]);
+    bool check = argc == 2 && strcmp(argv[1], "--check") == 0;
+    if (!(argc == 1 || check)) {
+        fprintf(stderr, "Usage: %s [--check]\n", argv[0]);
         return EXIT_FAILURE;
     }
     if (!glfwInit()) {
@@ -512,8 +512,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "GLASE initialization failed: %s\n", error);
         goto cleanup;
     }
-    if (!workbench_load_font(argv[1], &font, glyphs)) {
-        fprintf(stderr, "Could not load the font at '%s'.\n", argv[1]);
+    if (!workbench_create_font(&font, glyphs)) {
+        fprintf(stderr, "Could not create the test glyph atlas.\n");
         goto cleanup;
     }
     uint32_t capacity = Clay_MinMemorySize();

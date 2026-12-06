@@ -1,7 +1,6 @@
 cmake_minimum_required(VERSION 3.27)
 project(glase_gui_tests LANGUAGES C CXX)
 
-find_package(Freetype REQUIRED)
 find_package(OpenGL REQUIRED)
 find_package(glfw3 3.3 REQUIRED)
 find_path(GLASE_CLAY_INCLUDE_DIR NAMES clay.h
@@ -15,7 +14,7 @@ set_target_properties(glase_gui_tests PROPERTIES
 target_include_directories(glase_gui_tests PRIVATE ../../include)
 target_include_directories(glase_gui_tests SYSTEM PRIVATE
     "${GLASE_CLAY_INCLUDE_DIR}" "${GLASE_GLAD_INCLUDE_DIR}")
-target_link_libraries(glase_gui_tests PRIVATE Freetype::Freetype OpenGL::GL glfw)
+target_link_libraries(glase_gui_tests PRIVATE OpenGL::GL glfw)
 if(MSVC)
     target_compile_options(glase_gui_tests PRIVATE /W4)
 else()
