@@ -122,6 +122,93 @@ static void glase_draw_image(const Glase_Renderer *renderer, Clay_BoundingBox bo
                      GLASE_TEXTURE_IMAGE);
 }
 
+static const GLenum glase_draw_tests[] = {
+    GL_DEPTH_TEST, GL_STENCIL_TEST, GL_SCISSOR_TEST, GL_CULL_FACE,
+    GL_RASTERIZER_DISCARD, GL_COLOR_LOGIC_OP, GL_SAMPLE_ALPHA_TO_COVERAGE,
+    GL_SAMPLE_COVERAGE, GL_SAMPLE_MASK
+};
+
+typedef struct Glase_Draw_State {
+    GLint program, vertex_array, viewport[4], polygon_mode[2];
+    GLint scissor_box[4];
+    GLint src_rgb, dst_rgb, src_alpha, dst_alpha, equation_rgb, equation_alpha;
+    GLboolean color_mask[4];
+    GLboolean enabled[sizeof(glase_draw_tests) / sizeof(glase_draw_tests[0])];
+    GLboolean blend;
+    GLint active_texture, texture, sampler;
+} Glase_Draw_State;
+
+static void glase_begin_draw(Glase_Draw_State *state, const Glase_Renderer *renderer,
+                             Clay_Dimensions layout_size, int framebuffer_width,
+                             int framebuffer_height, bool uses_textures)
+{
+    glGetIntegerv(GL_CURRENT_PROGRAM, &state->program);
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &state->vertex_array);
+    glGetIntegerv(GL_VIEWPORT, state->viewport);
+    glGetIntegerv(GL_POLYGON_MODE, state->polygon_mode);
+    glGetIntegerv(GL_SCISSOR_BOX, state->scissor_box);
+    glGetBooleani_v(GL_COLOR_WRITEMASK, 0, state->color_mask);
+    glGetIntegerv(GL_BLEND_SRC_RGB, &state->src_rgb);
+    glGetIntegerv(GL_BLEND_DST_RGB, &state->dst_rgb);
+    glGetIntegerv(GL_BLEND_SRC_ALPHA, &state->src_alpha);
+    glGetIntegerv(GL_BLEND_DST_ALPHA, &state->dst_alpha);
+    glGetIntegerv(GL_BLEND_EQUATION_RGB, &state->equation_rgb);
+    glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &state->equation_alpha);
+
+    for (unsigned int i = 0; i < sizeof(glase_draw_tests) / sizeof(glase_draw_tests[0]); ++i) {
+        state->enabled[i] = glIsEnabled(glase_draw_tests[i]);
+        glDisable(glase_draw_tests[i]);
+    }
+
+    state->blend = glIsEnabledi(GL_BLEND, 0);
+    glEnablei(GL_BLEND, 0);
+    /* GLAD generated for 3.3 may omit indexed blend functions. The
+     * baseline contract uses a single draw buffer and global blend factors.
+     */
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,
+                        GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    glViewport(0, 0, framebuffer_width, framebuffer_height);
+    glUseProgram(renderer->program);
+    glBindVertexArray(renderer->vertex_array);
+    glUniform2f(renderer->layout_size_location, layout_size.width, layout_size.height);
+    if (uses_textures) {
+        glGetIntegerv(GL_ACTIVE_TEXTURE, &state->active_texture);
+        glActiveTexture(GL_TEXTURE0);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &state->texture);
+        glGetIntegerv(GL_SAMPLER_BINDING, &state->sampler);
+        glBindSampler(0, 0);
+        glUniform1i(renderer->texture_sampler_location, 0);
+    }
+}
+
+static void glase_end_draw(const Glase_Draw_State *state, bool uses_textures)
+{
+    if (uses_textures) {
+        glBindTexture(GL_TEXTURE_2D, (GLuint)state->texture);
+        glBindSampler(0, (GLuint)state->sampler);
+        glActiveTexture((GLenum)state->active_texture);
+    }
+    glBindVertexArray((GLuint)state->vertex_array);
+    glUseProgram((GLuint)state->program);
+    glViewport(state->viewport[0], state->viewport[1], state->viewport[2], state->viewport[3]);
+    glDisable(GL_SCISSOR_TEST);
+    glScissor(state->scissor_box[0], state->scissor_box[1], state->scissor_box[2], state->scissor_box[3]);
+    glPolygonMode(GL_FRONT_AND_BACK, (GLenum)state->polygon_mode[0]);
+    glColorMaski(0, state->color_mask[0], state->color_mask[1], state->color_mask[2], state->color_mask[3]);
+    glBlendFuncSeparate((GLenum)state->src_rgb, (GLenum)state->dst_rgb,
+                        (GLenum)state->src_alpha, (GLenum)state->dst_alpha);
+    glBlendEquationSeparate((GLenum)state->equation_rgb, (GLenum)state->equation_alpha);
+    if (!state->blend)
+        glDisablei(GL_BLEND, 0);
+    for (unsigned int i = 0; i < sizeof(glase_draw_tests) / sizeof(glase_draw_tests[0]); ++i) {
+        if (state->enabled[i])
+            glEnable(glase_draw_tests[i]);
+    }
+}
+
 void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands,
                 Clay_Dimensions layout_size, int framebuffer_width,
                 int framebuffer_height)
@@ -160,57 +247,9 @@ void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands
     Glase_Clip full_clip = {0, 0, framebuffer_width, framebuffer_height};
     clips[0] = full_clip;
 
-    GLint program, vertex_array, viewport[4], polygon_mode[2];
-    GLint scissor_box[4];
-    GLint src_rgb, dst_rgb, src_alpha, dst_alpha, equation_rgb, equation_alpha;
-    GLboolean color_mask[4];
-    glGetIntegerv(GL_CURRENT_PROGRAM, &program);
-    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vertex_array);
-    glGetIntegerv(GL_VIEWPORT, viewport);
-    glGetIntegerv(GL_POLYGON_MODE, polygon_mode);
-    glGetIntegerv(GL_SCISSOR_BOX, scissor_box);
-    glGetBooleani_v(GL_COLOR_WRITEMASK, 0, color_mask);
-    glGetIntegerv(GL_BLEND_SRC_RGB, &src_rgb);
-    glGetIntegerv(GL_BLEND_DST_RGB, &dst_rgb);
-    glGetIntegerv(GL_BLEND_SRC_ALPHA, &src_alpha);
-    glGetIntegerv(GL_BLEND_DST_ALPHA, &dst_alpha);
-    glGetIntegerv(GL_BLEND_EQUATION_RGB, &equation_rgb);
-    glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &equation_alpha);
-
-    const GLenum tests[] = {
-        GL_DEPTH_TEST, GL_STENCIL_TEST, GL_SCISSOR_TEST, GL_CULL_FACE,
-        GL_RASTERIZER_DISCARD, GL_COLOR_LOGIC_OP, GL_SAMPLE_ALPHA_TO_COVERAGE,
-        GL_SAMPLE_COVERAGE, GL_SAMPLE_MASK
-    };
-    GLboolean enabled[sizeof(tests) / sizeof(tests[0])];
-    for (unsigned int i = 0; i < sizeof(tests) / sizeof(tests[0]); ++i) {
-        enabled[i] = glIsEnabled(tests[i]);
-        glDisable(tests[i]);
-    }
-
-    GLboolean blend = glIsEnabledi(GL_BLEND, 0);
-    glEnablei(GL_BLEND, 0);
-    /* GLAD generated for 3.3 may omit indexed blend functions. The
-     * baseline contract uses a single draw buffer and global blend factors.
-     */
-    glBlendEquation(GL_FUNC_ADD);
-    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,
-                        GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-    glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-    glViewport(0, 0, framebuffer_width, framebuffer_height);
-    glUseProgram(renderer->program);
-    glBindVertexArray(renderer->vertex_array);
-    glUniform2f(renderer->layout_size_location, layout_size.width, layout_size.height);
-    GLint active_texture = GL_TEXTURE0, texture = 0, sampler = 0;
-    if (uses_textures) {
-        glGetIntegerv(GL_ACTIVE_TEXTURE, &active_texture);
-        glActiveTexture(GL_TEXTURE0);
-        glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
-        glGetIntegerv(GL_SAMPLER_BINDING, &sampler);
-        glBindSampler(0, 0);
-        glUniform1i(renderer->texture_sampler_location, 0);
-    }
+    Glase_Draw_State state;
+    glase_begin_draw(&state, renderer, layout_size, framebuffer_width,
+                     framebuffer_height, uses_textures);
 
     Glase_Rectangle_Batch batch;
     batch.count = 0;
@@ -286,27 +325,7 @@ void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands
     }
     glase_flush_rectangles(renderer, &batch);
 
-    if (uses_textures) {
-        glBindTexture(GL_TEXTURE_2D, (GLuint)texture);
-        glBindSampler(0, (GLuint)sampler);
-        glActiveTexture((GLenum)active_texture);
-    }
-    glBindVertexArray((GLuint)vertex_array);
-    glUseProgram((GLuint)program);
-    glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
-    glDisable(GL_SCISSOR_TEST);
-    glScissor(scissor_box[0], scissor_box[1], scissor_box[2], scissor_box[3]);
-    glPolygonMode(GL_FRONT_AND_BACK, (GLenum)polygon_mode[0]);
-    glColorMaski(0, color_mask[0], color_mask[1], color_mask[2], color_mask[3]);
-    glBlendFuncSeparate((GLenum)src_rgb, (GLenum)dst_rgb,
-                        (GLenum)src_alpha, (GLenum)dst_alpha);
-    glBlendEquationSeparate((GLenum)equation_rgb, (GLenum)equation_alpha);
-    if (!blend)
-        glDisablei(GL_BLEND, 0);
-    for (unsigned int i = 0; i < sizeof(tests) / sizeof(tests[0]); ++i) {
-        if (enabled[i])
-            glEnable(tests[i]);
-    }
+    glase_end_draw(&state, uses_textures);
     if (clips != local_clips)
         free(clips);
 }
