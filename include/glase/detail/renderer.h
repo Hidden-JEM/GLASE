@@ -127,6 +127,9 @@ static GLuint glase_compile(GLenum type, const char *source,
 
 bool glase_init(Glase_Renderer *renderer, char *error, int error_capacity)
 {
+    if (renderer->program)
+        return glase_error(error, error_capacity, "GLASE renderer is already initialized.");
+
     if (!GLAD_GL_VERSION_3_3)
         return glase_error(error, error_capacity, "Load OpenGL 3.3 with GLAD first.");
 
