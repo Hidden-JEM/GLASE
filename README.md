@@ -15,11 +15,6 @@ If you use GLAD's single-header mode in the same file, undefine
 `GLAD_GL_IMPLEMENTATION` after including `glad/gl.h` so GLASE can include
 the GLAD declarations without emitting the implementation again.
 
-Clay v0.14 supports C99 and C++20. For a C++11 or C++17 application, put the
-Clay layout and GLASE calls in a C translation unit and expose your own narrow
-C interface with `extern "C"` declarations on the C++ side. Keep Clay's and
-GLASE's headers inside the C translation unit.
-
 1. Make an OpenGL 3.3 core or newer context current and load its functions with GLAD.
 2. Zero-initialize a `Glase_Renderer` and call `glase_init`.
 3. Build a Clay layout each frame and pass the result of `Clay_EndLayout()` to
@@ -33,6 +28,26 @@ widths, and alpha. It applies nested Clay scissor commands in order and restores
 the host's scissor box and enable state after drawing. Use a single viewport
 and color draw buffer with global blend factors and equations. Images are future
 work.
+
+## Language and graphics compatibility
+
+The following configurations were verified with GCC 11.4 on WSL using strict
+language modes and Clay v0.14.
+
+| Host language | Integration | Verification |
+| --- | --- | --- |
+| C99 | Include Clay and GLASE directly in C. | Built and ran the demo checks. |
+| C++20 | Include Clay and GLASE directly in C++. | Built and ran a two-translation-unit consumer. |
+| C90, C++98, C++11 | Compile Clay and GLASE in a separate C translation unit and expose a C interface to the host. | Each host ran the demo checks through a C entry point. |
+
+Clay v0.14's header rejects strict C++11 and C++17 compilation with GCC. For
+those applications, keep the Clay and GLASE headers in the C translation unit
+and declare the interface with `extern "C"` on the C++ side. The tests verify
+language modes on GCC 11.4. Older compiler releases and native Windows builds
+still need verification.
+
+The drawing code requires an OpenGL 3.3 core context and GLAD 2. The GLFW and
+CMake prerequisites below apply to building the example.
 
 ## Draw text
 
