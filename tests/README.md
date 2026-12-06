@@ -47,3 +47,13 @@ The suite was verified on Linux with Mesa (llvmpipe) under Xvfb, GCC, GLFW
 UndefinedBehaviorSanitizer. `render.system_font` also builds on Windows
 against the GDI backend, but Windows results have not been verified here.
 macOS is out of scope.
+
+## Continuous integration
+
+[`.github/workflows/tests.yml`](../.github/workflows/tests.yml) runs on pull
+requests and pushes to `main`. The Linux job builds the suite with GCC and the
+sanitizers, runs every CTest case under Xvfb with Mesa's llvmpipe renderer,
+and then runs the demo and workbench `--check` commands. CTest counts a test
+that exits with 77 as passed, so the job also reads CTest's JUnit report and
+fails if any expected test was skipped or missing. When you add a test, add its
+name to `EXPECTED_TESTS` in the workflow.
