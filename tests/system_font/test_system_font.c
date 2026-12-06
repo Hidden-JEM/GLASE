@@ -9,6 +9,7 @@
  *  - returns false on failure and leaves the previous font registration
  *  - covers printable ASCII and Latin-1 with a replacement glyph
  *  - reuses the atlas until glase_destroy
+ *  - a failed atlas upload keeps the previous fonts and any host GL error
  * Linux only: the failure case points Fontconfig at an empty configuration.
  */
 #define GLASE_ENABLE_SYSTEM_FONTS
@@ -110,6 +111,89 @@ static void failure_keeps_previous_fonts(void)
         char e[64];
         glase_init(&renderer, e, sizeof(e));
     }
+}
+
+/* Forced atlas upload failure (HID-22). The wrapper hands the real driver an
+ * invalid width, so the driver itself raises GL_INVALID_VALUE. */
+static PFNGLTEXIMAGE2DPROC real_tex_image_2d;
+
+static void GLAD_API_PTR failing_tex_image_2d(GLenum target, GLint level, GLint internal_format,
+                                             GLsizei width, GLsizei height, GLint border,
+                                             GLenum format, GLenum type, const void *pixels)
+{
+    (void)width;
+    real_tex_image_2d(target, level, internal_format, -1, height, border, format, type, pixels);
+}
+
+/* Read every pending error. Return whether `wanted` was among them. */
+static bool drain_gl_errors(GLenum wanted)
+{
+    bool seen = false;
+    for (int i = 0; i < 16; ++i) {
+        GLenum e = glGetError();
+        if (e == GL_NO_ERROR)
+            break;
+        seen = seen || e == wanted;
+    }
+    return seen;
+}
+
+static bool use_system_font_with_failing_upload(char *error, int capacity)
+{
+    real_tex_image_2d = glad_glTexImage2D;
+    glad_glTexImage2D = failing_tex_image_2d;
+    bool ok = glase_use_system_font(&renderer, error, capacity);
+    glad_glTexImage2D = real_tex_image_2d;
+    return ok;
+}
+
+static void failed_upload_keeps_fonts_and_host_errors(void)
+{
+    /* API.md: a failed atlas upload returns false, keeps the previous font
+     * registration and can leave an OpenGL error for the host to inspect.
+     * OpenGL 3.3 has no way to read an error without clearing it, so GLASE
+     * cannot remove its own error without risking the host's (HID-22).
+     * Either way, an error the host left pending before the call must
+     * still be there afterwards. */
+    drain_gl_errors(GL_NO_ERROR);
+    start_clay();
+    glase_set_fonts(&renderer, &custom_font, 1);
+    GLuint host_texture;
+    glGenTextures(1, &host_texture);
+    glBindTexture(GL_TEXTURE_2D, host_texture);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 8);
+
+    char error[256] = {0};
+    CHECK(!use_system_font_with_failing_upload(error, sizeof(error)));
+    CHECK_STR_CONTAINS(error, "upload");
+    CHECK(renderer.fonts == &custom_font && renderer.font_count == 1);
+    CHECK(renderer.system_font == NULL);
+    CHECK_MSG(drain_gl_errors(GL_INVALID_VALUE),
+              "the failed upload's error is documented as left for the host");
+    GLint v;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &v);   CHECK_INT(v, host_texture);
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &v);     CHECK_INT(v, 8);
+
+    /* The host already has an error pending when GLASE fails. */
+    glEnable(0x1234);                            /* GL_INVALID_ENUM */
+    error[0] = 0;
+    CHECK(!use_system_font_with_failing_upload(error, sizeof(error)));
+    CHECK(error[0] != 0);
+    CHECK(renderer.fonts == &custom_font && renderer.system_font == NULL);
+    CHECK_MSG(drain_gl_errors(GL_INVALID_ENUM), "GLASE cleared the host's pending error");
+    stop_clay();
+
+    /* Once the upload works again, the atlas builds normally. */
+    start_clay();
+    CHECK_MSG(glase_use_system_font(&renderer, error, sizeof(error)), "%s", error);
+    CHECK(renderer.system_font != NULL);
+    CHECK_GL_OK();
+    stop_clay();
+
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glDeleteTextures(1, &host_texture);
+    glase_set_fonts(&renderer, NULL, 0);
 }
 
 static int cmp_glyph(const void *a, const void *b)
@@ -283,6 +367,7 @@ int main(void)
     }
     CHECK_RUN(requires_initialized_renderer_and_clay);
     CHECK_RUN(failure_keeps_previous_fonts);
+    CHECK_RUN(failed_upload_keeps_fonts_and_host_errors);
     CHECK_RUN(builds_sorted_latin1_atlas);
     CHECK_RUN(registers_measurement_on_clay);
     CHECK_RUN(reuses_atlas_until_destroy);
