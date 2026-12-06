@@ -313,6 +313,89 @@ static bool check_image(const Glase_Renderer *renderer, int width, int height)
            matches_layout_pixel(85, 25, width, height, 64, 0, 0);
 }
 
+static PFNGLDRAWARRAYSPROC original_draw_arrays;
+static PFNGLDRAWARRAYSINSTANCEDPROC original_draw_arrays_instanced;
+static int batch_test_draws;
+
+static void GLAD_API_PTR count_draw_arrays(GLenum mode, GLint first, GLsizei count)
+{
+    ++batch_test_draws;
+    original_draw_arrays(mode, first, count);
+}
+
+static void GLAD_API_PTR count_draw_arrays_instanced(GLenum mode, GLint first,
+                                                     GLsizei count, GLsizei instances)
+{
+    ++batch_test_draws;
+    original_draw_arrays_instanced(mode, first, count, instances);
+}
+
+static bool check_batching(GLFWwindow *window, const Glase_Renderer *renderer)
+{
+    enum { tile_side = 8, tile_count = tile_side * tile_side, commands_per_clip = tile_count + 4 };
+    Clay_RenderCommand commands[2 * commands_per_clip];
+    const Clay_Color overlap[] = {{255, 0, 0, 128}, {0, 0, 255, 128}};
+    int length = 0;
+    for (int side = 0; side < 2; ++side) {
+        commands[length++] = (Clay_RenderCommand){
+            .commandType = CLAY_RENDER_COMMAND_TYPE_SCISSOR_START,
+            .boundingBox = {10 + side * 40, 10, 40, 80},
+            .renderData.clip = {true, true}
+        };
+        for (int tile = 0; tile < tile_count; ++tile) {
+            commands[length++] = (Clay_RenderCommand){
+                .commandType = CLAY_RENDER_COMMAND_TYPE_RECTANGLE,
+                .boundingBox = {10 + tile % tile_side * 10, 10 + tile / tile_side * 10, 8, 8},
+                .renderData.rectangle.backgroundColor = {40, 60, 80, 255}
+            };
+        }
+        for (int layer = 0; layer < 2; ++layer) {
+            commands[length++] = (Clay_RenderCommand){
+                .commandType = CLAY_RENDER_COMMAND_TYPE_RECTANGLE,
+                .boundingBox = {20, 30, 60, 40},
+                .renderData.rectangle.backgroundColor = overlap[(layer + side) % 2]
+            };
+        }
+        commands[length++] = (Clay_RenderCommand){.commandType = CLAY_RENDER_COMMAND_TYPE_SCISSOR_END};
+    }
+
+    int width, height;
+    glfwGetFramebufferSize(window, &width, &height);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    GLuint host_buffer;
+    glGenBuffers(1, &host_buffer);
+    glBindBuffer(GL_ARRAY_BUFFER, host_buffer);
+    glScissor(1, 2, 3, 4);
+    glEnable(GL_SCISSOR_TEST);
+
+    original_draw_arrays = glad_glDrawArrays;
+    original_draw_arrays_instanced = glad_glDrawArraysInstanced;
+    batch_test_draws = 0;
+    glad_glDrawArrays = count_draw_arrays;
+    glad_glDrawArraysInstanced = count_draw_arrays_instanced;
+    glase_draw(renderer, (Clay_RenderCommandArray){length, length, commands},
+               (Clay_Dimensions){100, 100}, width, height);
+    glad_glDrawArrays = original_draw_arrays;
+    glad_glDrawArraysInstanced = original_draw_arrays_instanced;
+
+    GLint buffer, scissor[4];
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &buffer);
+    glGetIntegerv(GL_SCISSOR_BOX, scissor);
+    bool restored = (GLuint)buffer == host_buffer && glIsEnabled(GL_SCISSOR_TEST) &&
+                    scissor[0] == 1 && scissor[1] == 2 && scissor[2] == 3 && scissor[3] == 4;
+    glDisable(GL_SCISSOR_TEST);
+    glDeleteBuffers(1, &host_buffer);
+    printf("Rectangle batching scene: %d draw calls for %d rectangles.\n",
+           batch_test_draws, 2 * (tile_count + 2));
+    return restored && glGetError() == GL_NO_ERROR &&
+           matches_layout_pixel(39, 49, width, height, 64, 0, 128) &&
+           matches_layout_pixel(59, 49, width, height, 128, 0, 64) &&
+           matches_layout_pixel(5, 49, width, height, 0, 0, 0) &&
+           matches_layout_pixel(95, 49, width, height, 0, 0, 0) &&
+           batch_test_draws == 4;
+}
+
 static bool check_demo_label(Clay_RenderCommandArray commands, Clay_Dimensions size,
                              int framebuffer_width, int framebuffer_height)
 {
@@ -500,6 +583,10 @@ int main(int argc, char **argv)
         }
         if (!check_wrapping()) {
             fprintf(stderr, "GLASE text wrapping check failed.\n");
+            goto cleanup;
+        }
+        if (!check_batching(window, &renderer)) {
+            fprintf(stderr, "GLASE rectangle batching check failed.\n");
             goto cleanup;
         }
         puts("GLASE frame, image, text, shape, clipping, and scroll input checks passed.");

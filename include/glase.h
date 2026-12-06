@@ -53,6 +53,9 @@ typedef struct Glase_Renderer {
     int texture_mode_location;
     int texture_uv_location;
     int texture_sampler_location;
+    int rectangle_batch_location;
+    int batch_boxes_location;
+    int batch_colors_location;
     const Glase_Font *fonts;
     int font_count;
 } Glase_Renderer;
@@ -98,23 +101,46 @@ enum {
     GLASE_TEXTURE_IMAGE
 };
 
+#define GLASE_RECTANGLE_BATCH_SIZE 64
+#define GLASE_STRINGIFY_VALUE(value) #value
+#define GLASE_STRINGIFY(value) GLASE_STRINGIFY_VALUE(value)
+
+typedef struct Glase_Rectangle_Batch {
+    float boxes[GLASE_RECTANGLE_BATCH_SIZE][4];
+    float colors[GLASE_RECTANGLE_BATCH_SIZE][4];
+    int count;
+} Glase_Rectangle_Batch;
+
 static const char *glase_vertex_source =
     "#version 330 core\n"
     "uniform vec4 rectangle;\n"
     "uniform vec2 layout_size;\n"
+    "uniform bool rectangle_batch;\n"
+    "uniform vec4 batch_boxes[" GLASE_STRINGIFY(GLASE_RECTANGLE_BATCH_SIZE) "];\n"
+    "uniform vec4 batch_colors[" GLASE_STRINGIFY(GLASE_RECTANGLE_BATCH_SIZE) "];\n"
     "out vec2 local_position;\n"
+    "flat out vec4 batch_color;\n"
     "const vec2 corners[4] = vec2[4](vec2(0,0), vec2(1,0),"
     "                              vec2(0,1), vec2(1,1));\n"
     "void main() {\n"
-    "    local_position = corners[gl_VertexID] * rectangle.zw;\n"
-    "    vec2 position = rectangle.xy + local_position;\n"
+    "    vec4 box = rectangle;\n"
+    "    if (rectangle_batch) {\n"
+    "        box = batch_boxes[gl_InstanceID];\n"
+    "        batch_color = batch_colors[gl_InstanceID];\n"
+    "    }\n"
+    "    local_position = corners[gl_VertexID] * box.zw;\n"
+    "    vec2 position = box.xy + local_position;\n"
     "    vec2 clip = position / layout_size * vec2(2,-2) + vec2(-1,1);\n"
     "    gl_Position = vec4(clip, 0, 1);\n"
     "}\n";
 
+#undef GLASE_STRINGIFY
+#undef GLASE_STRINGIFY_VALUE
+
 static const char *glase_fragment_source =
     "#version 330 core\n"
     "in vec2 local_position;\n"
+    "flat in vec4 batch_color;\n"
     "uniform vec4 rectangle;\n"
     "uniform vec4 color;\n"
     "uniform vec4 radii;\n"
@@ -122,6 +148,7 @@ static const char *glase_fragment_source =
     "uniform int texture_mode;\n"
     "uniform vec4 texture_uv;\n"
     "uniform sampler2D source_texture;\n"
+    "uniform bool rectangle_batch;\n"
     "out vec4 fragment_color;\n"
     /* Each corner is a quarter ellipse, measured inward from its box corner. */
     "bool inside_corner(vec2 point, vec2 radius) {\n"
@@ -137,6 +164,10 @@ static const char *glase_fragment_source =
     "           inside_corner(size - point, vec2(rx.w, ry.w));\n"
     "}\n"
     "void main() {\n"
+    "    if (rectangle_batch) {\n"
+    "        fragment_color = batch_color;\n"
+    "        return;\n"
+    "    }\n"
     "    vec2 size = rectangle.zw;\n"
     "    if (texture_mode == 1) {\n"
     "        vec2 uv = mix(texture_uv.xy, texture_uv.zw, local_position / size);\n"
@@ -250,6 +281,9 @@ bool glase_init(Glase_Renderer *renderer, char *error, int error_capacity)
     renderer->texture_mode_location = glGetUniformLocation(program, "texture_mode");
     renderer->texture_uv_location = glGetUniformLocation(program, "texture_uv");
     renderer->texture_sampler_location = glGetUniformLocation(program, "source_texture");
+    renderer->rectangle_batch_location = glGetUniformLocation(program, "rectangle_batch");
+    renderer->batch_boxes_location = glGetUniformLocation(program, "batch_boxes[0]");
+    renderer->batch_colors_location = glGetUniformLocation(program, "batch_colors[0]");
     return true;
 }
 
@@ -381,6 +415,40 @@ static float glase_radius_scale(float extent, float radii_sum, float current)
 {
     float limit = radii_sum > extent ? extent / radii_sum : 1.0f;
     return limit < current ? limit : current;
+}
+
+static void glase_flush_rectangles(const Glase_Renderer *renderer,
+                                   Glase_Rectangle_Batch *batch)
+{
+    if (!batch->count)
+        return;
+
+    glUniform1i(renderer->rectangle_batch_location, GL_TRUE);
+    glUniform4fv(renderer->batch_boxes_location, batch->count, batch->boxes[0]);
+    glUniform4fv(renderer->batch_colors_location, batch->count, batch->colors[0]);
+    glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, batch->count);
+    glUniform1i(renderer->rectangle_batch_location, GL_FALSE);
+    batch->count = 0;
+}
+
+static void glase_batch_rectangle(const Glase_Renderer *renderer, Glase_Rectangle_Batch *batch,
+                                  Clay_BoundingBox box, Clay_Color color)
+{
+    if (!(box.width > 0 && box.height > 0 && color.a > 0))
+        return;
+    if (batch->count == GLASE_RECTANGLE_BATCH_SIZE)
+        glase_flush_rectangles(renderer, batch);
+
+    float *bounds = batch->boxes[batch->count];
+    float *rgba = batch->colors[batch->count++];
+    bounds[0] = box.x;
+    bounds[1] = box.y;
+    bounds[2] = box.width;
+    bounds[3] = box.height;
+    rgba[0] = color.r / 255.0f;
+    rgba[1] = color.g / 255.0f;
+    rgba[2] = color.b / 255.0f;
+    rgba[3] = color.a / 255.0f;
 }
 
 static void glase_draw_shape(const Glase_Renderer *renderer, Clay_BoundingBox box,
@@ -555,9 +623,22 @@ void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands
         glUniform1i(renderer->texture_sampler_location, 0);
     }
 
+    Glase_Rectangle_Batch batch;
+    batch.count = 0;
     for (int i = 0; i < commands.length; ++i) {
         const Clay_RenderCommand *command = &commands.internalArray[i];
         Clay_BoundingBox box = command->boundingBox;
+        if (command->commandType == CLAY_RENDER_COMMAND_TYPE_RECTANGLE) {
+            Clay_RectangleRenderData rectangle = command->renderData.rectangle;
+            Clay_CornerRadius radii = rectangle.cornerRadius;
+            if (!(radii.topLeft > 0 || radii.topRight > 0 ||
+                  radii.bottomLeft > 0 || radii.bottomRight > 0)) {
+                glase_batch_rectangle(renderer, &batch, box, rectangle.backgroundColor);
+                continue;
+            }
+        }
+        /* Flush before changing scissor state or drawing a different command. */
+        glase_flush_rectangles(renderer, &batch);
         if (command->commandType == CLAY_RENDER_COMMAND_TYPE_SCISSOR_START) {
             Glase_Clip clip = clips[depth];
             bool horizontal = command->renderData.clip.horizontal;
@@ -614,6 +695,7 @@ void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands
             glase_draw_image(renderer, box, command->renderData.image);
         }
     }
+    glase_flush_rectangles(renderer, &batch);
 
     if (uses_textures) {
         glBindTexture(GL_TEXTURE_2D, (GLuint)texture);
@@ -639,4 +721,5 @@ void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands
     if (clips != local_clips)
         free(clips);
 }
+#undef GLASE_RECTANGLE_BATCH_SIZE
 #endif /* GLASE_IMPLEMENTATION */

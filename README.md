@@ -121,6 +121,13 @@ the framebuffer. It checks image orientation, blending and clipping, text
 measurement and wrapping, rounded corners, border widths, nested clip
 intersections, host scissor restoration, and scroll input.
 
+Adjacent square-corner fills are submitted together in batches of up to 64
+rectangles. GLASE flushes the batch before a scissor change or a different draw
+command so translucent fills still blend in Clay's order. The demo's check
+counts OpenGL draw calls for a 132-rectangle scene with two clips. On the
+same scene, the previous renderer issued 132 draws and the batched renderer
+issued 4.
+
 The demo was verified with GLFW 3.3.6 on WSL and the pinned headers above.
 
 ## Contributing
