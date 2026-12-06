@@ -242,6 +242,29 @@ static bool check_wrapping(void)
     return !clay_failed && lines == 2;
 }
 
+static bool check_demo_label(Clay_RenderCommandArray commands, Clay_Dimensions size,
+                             int framebuffer_width, int framebuffer_height)
+{
+    for (int i = 0; i < commands.length; ++i) {
+        const Clay_RenderCommand *command = &commands.internalArray[i];
+        if (command->commandType != CLAY_RENDER_COMMAND_TYPE_TEXT)
+            continue;
+        Clay_StringSlice text = command->renderData.text.stringContents;
+        if (text.length != 10 || memcmp(text.chars, "GLASE TEXT", 10) != 0)
+            continue;
+
+        /* Sample the center of a covered pixel in the first row of G. */
+        float scale = command->renderData.text.fontSize / 8.0f;
+        int x = (int)((command->boundingBox.x + 2.5f * scale) *
+                      framebuffer_width / size.width);
+        int y = framebuffer_height - 1 -
+                (int)((command->boundingBox.y + 1.5f * scale) *
+                      framebuffer_height / size.height);
+        return matches_pixel(x, y, 255, 255, 255);
+    }
+    return false;
+}
+
 static bool draw_frame(GLFWwindow *window, Glase_Renderer *renderer,
                        bool check, float layout_scale, float delta_time)
 {
@@ -261,7 +284,14 @@ static bool draw_frame(GLFWwindow *window, Glase_Renderer *renderer,
     scroll_delta = (Clay_Vector2){0};
     Clay_RenderCommandArray commands = layout_ui(size);
 
+    /* Run temporary pixel fixtures before drawing the frame we will present. */
     glDisable(GL_SCISSOR_TEST);
+    if (check && (!check_nested_clips(renderer, framebuffer_width, framebuffer_height) ||
+                  !check_shapes(renderer, framebuffer_width, framebuffer_height) ||
+                  !check_text(renderer, framebuffer_width, framebuffer_height))) {
+        fprintf(stderr, "GLASE pixel fixture failed at %dx%d.\n", width, height);
+        return false;
+    }
     glClearColor(0.06f, 0.08f, 0.11f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
 
@@ -290,9 +320,7 @@ static bool draw_frame(GLFWwindow *window, Glase_Renderer *renderer,
             !matches_pixel(framebuffer_width / 5, body_y, 42, 126, 112) ||
             !matches_pixel(framebuffer_width / 2, row_y, 222, 166, 72) ||
             !matches_pixel(framebuffer_width / 2, below_panel, 15, 20, 28) ||
-            !check_nested_clips(renderer, framebuffer_width, framebuffer_height) ||
-            !check_shapes(renderer, framebuffer_width, framebuffer_height) ||
-            !check_text(renderer, framebuffer_width, framebuffer_height) ||
+            !check_demo_label(commands, size, framebuffer_width, framebuffer_height) ||
             glGetError() != GL_NO_ERROR) {
             fprintf(stderr, "GLASE frame check failed at %dx%d.\n", width, height);
             return false;

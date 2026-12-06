@@ -15,6 +15,11 @@ If you use GLAD's single-header mode in the same file, undefine
 `GLAD_GL_IMPLEMENTATION` after including `glad/gl.h` so GLASE can include
 the GLAD declarations without emitting the implementation again.
 
+Clay v0.14 supports C99 and C++20. For a C++11 or C++17 application, put the
+Clay layout and GLASE calls in a C translation unit and expose your own narrow
+C interface with `extern "C"` declarations on the C++ side. Keep Clay's and
+GLASE's headers inside the C translation unit.
+
 1. Make an OpenGL 3.3 core or newer context current and load its functions with GLAD.
 2. Zero-initialize a `Glase_Renderer` and call `glase_init`.
 3. Build a Clay layout each frame and pass the result of `Clay_EndLayout()` to
@@ -71,8 +76,9 @@ cmake --build build
 ```
 
 Use the path to `glase_demo.exe` on Windows (usually `build/Debug/glase_demo.exe` with a
-multi-config generator). Scroll over the striped panel with the mouse wheel.
-The check opens a window and samples UI pixels on the
+multi-config generator). Run without `--check` to keep the demo open and see the
+GLASE TEXT title. Scroll over the striped panel with the mouse wheel.
+The check opens a window briefly and samples UI pixels on the
 first frame, after a resize, and with layout dimensions scaled independently of
 the framebuffer. It checks text measurement, wrapping, alpha and clipping,
 rounded corners, border widths, nested clip intersections, host scissor
