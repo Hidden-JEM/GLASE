@@ -34,7 +34,7 @@ static void glase_release_system_font(Glase_Renderer *renderer)
 #elif defined(__linux__)
 #include "system_font_linux.h"
 #else
-#error "GLASE system fonts support Windows and Linux."
+#error "GLASE system fonts are supported on Windows and Linux. Forks are welcome to add support for other platforms."
 #endif
 
 static GLuint glase_upload_system_atlas(const unsigned char *pixels)

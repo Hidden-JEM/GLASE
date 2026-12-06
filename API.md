@@ -22,6 +22,29 @@ See the [GLFW example](examples/glfw_demo.c) for those pieces together.
   expose your own C functions with `extern "C"` declarations on the C++ side.
   See [tested language modes](README.md#language-and-graphics-compatibility).
 
+### With CMake
+
+Add the GLASE directory with `add_subdirectory` or `FetchContent` and link
+`glase::glase`. The target carries GLASE's include path and C99 requirement.
+Your project still supplies Clay, GLAD and OpenGL, through its own targets or
+by setting `GLASE_CLAY_INCLUDE_DIR` and `GLASE_GLAD_INCLUDE_DIR`, and one of
+your sources defines `GLASE_IMPLEMENTATION`. The base target needs no GLFW or
+font package, and the demos build only when GLASE is the top-level project.
+
+```cmake
+add_subdirectory(third_party/glase)
+target_link_libraries(my_app PRIVATE glase::glase my_clay my_glad)
+```
+
+For [system fonts](#text-with-the-system-font), set
+`GLASE_ENABLE_SYSTEM_FONTS` to `ON` before adding the directory and link
+`glase::system_font` instead. It defines `GLASE_ENABLE_SYSTEM_FONTS` and links
+GDI on Windows or Fontconfig and FreeType on Linux. On other platforms the
+configure step stops with: "GLASE system fonts are supported on Windows and
+Linux. Forks are welcome to add support for other platforms." A build without
+CMake that defines `GLASE_ENABLE_SYSTEM_FONTS` stops with the same message at
+compile time.
+
 ## Draw a panel
 
 This example assumes one Clay context. Call `ui_init` on a zero-initialized
@@ -148,6 +171,9 @@ reuses the atlas until `glase_destroy`. It covers printable ASCII and
 Latin-1, with a replacement glyph for other code points. Keep the initialized
 renderer at a stable address and stop laying out text with its callback
 before destroying it.
+
+With CMake, link `glase::system_font` as described in
+[Add GLASE to your application](#with-cmake).
 
 Enable `GLASE_BUILD_SYSTEM_FONT_DEMO` in CMake and run
 `glase_system_font_demo` to try this path without a font file argument.

@@ -19,9 +19,11 @@ option(GLASE_TEST_RENDER "Build the OpenGL pixel and state tests (needs GLFW)" O
 option(GLASE_TEST_SYSTEM_FONT "Build the system font tests (Linux: Fontconfig and FreeType; Windows: GDI)" ON)
 option(GLASE_TEST_SANITIZE "Build unit tests with AddressSanitizer and UndefinedBehaviorSanitizer" ON)
 
-find_path(GLASE_CLAY_INCLUDE_DIR NAMES clay.h
-    HINTS "${CMAKE_CURRENT_SOURCE_DIR}/../include/third_party/clay/v0.14" REQUIRED)
+find_path(GLASE_CLAY_INCLUDE_DIR NAMES clay.h REQUIRED)
 find_path(GLASE_GLAD_INCLUDE_DIR NAMES glad/gl.h REQUIRED)
+
+include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/GlaseSystemFont.cmake")
+glase_system_font_platform_supported(GLASE_SYSTEM_FONT_PLATFORM)
 
 enable_testing()
 
@@ -53,16 +55,9 @@ foreach(test utf8 measure api draw)
 endforeach()
 
 # System font glyph extraction runs each platform's font backend without a GPU.
-if(GLASE_TEST_SYSTEM_FONT AND (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+if(GLASE_TEST_SYSTEM_FONT AND GLASE_SYSTEM_FONT_PLATFORM)
     glase_test_target(glase_test_system_glyphs unit/test_system_glyphs.c)
-    if(WIN32)
-        target_link_libraries(glase_test_system_glyphs PRIVATE user32 gdi32)
-    else()
-        find_package(Fontconfig REQUIRED)
-        find_package(Freetype REQUIRED)
-        target_link_libraries(glase_test_system_glyphs PRIVATE
-            Fontconfig::Fontconfig Freetype::Freetype)
-    endif()
+    glase_link_system_font_libraries(glase_test_system_glyphs PRIVATE)
     add_test(NAME unit.system_glyphs COMMAND glase_test_system_glyphs)
     set_tests_properties(unit.system_glyphs PROPERTIES LABELS unit SKIP_RETURN_CODE 77)
 endif()
@@ -80,17 +75,12 @@ if(GLASE_TEST_RENDER)
     set_tests_properties(render.pixels PROPERTIES LABELS render SKIP_RETURN_CODE 77)
 endif()
 
-if(GLASE_TEST_SYSTEM_FONT AND (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+if(GLASE_TEST_SYSTEM_FONT AND GLASE_SYSTEM_FONT_PLATFORM)
     glase_test_target(glase_test_system_font system_font/test_system_font.c)
     target_link_libraries(glase_test_system_font PRIVATE OpenGL::GL glfw)
-    if(WIN32)
-        target_link_libraries(glase_test_system_font PRIVATE user32 gdi32)
-    else()
-        find_package(Fontconfig REQUIRED)
-        find_package(Freetype REQUIRED)
+    glase_link_system_font_libraries(glase_test_system_font PRIVATE)
+    if(NOT WIN32)
         target_compile_definitions(glase_test_system_font PRIVATE _POSIX_C_SOURCE=200809L)
-        target_link_libraries(glase_test_system_font PRIVATE
-            Fontconfig::Fontconfig Freetype::Freetype)
     endif()
     add_test(NAME render.system_font COMMAND glase_test_system_font)
     set_tests_properties(render.system_font PROPERTIES LABELS render SKIP_RETURN_CODE 77)

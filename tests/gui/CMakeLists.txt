@@ -1,10 +1,15 @@
 cmake_minimum_required(VERSION 3.27)
-project(glase_gui_tests LANGUAGES C CXX)
+# The workbench always uses system fonts. Check the platform before
+# enabling languages so an unsupported one fails before any probing.
+project(glase_gui_tests LANGUAGES NONE)
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/GlaseSystemFont.cmake")
+glase_require_system_font_platform()
+enable_language(C)
+enable_language(CXX)
 
 find_package(OpenGL REQUIRED)
 find_package(glfw3 3.3 REQUIRED)
-find_path(GLASE_CLAY_INCLUDE_DIR NAMES clay.h
-    HINTS "${CMAKE_CURRENT_SOURCE_DIR}/../../include/third_party/clay/v0.14" REQUIRED)
+find_path(GLASE_CLAY_INCLUDE_DIR NAMES clay.h REQUIRED)
 find_path(GLASE_GLAD_INCLUDE_DIR NAMES glad/gl.h REQUIRED)
 
 add_executable(glase_gui_tests workbench.c model.cpp)
@@ -16,15 +21,7 @@ target_include_directories(glase_gui_tests SYSTEM PRIVATE
     "${GLASE_CLAY_INCLUDE_DIR}" "${GLASE_GLAD_INCLUDE_DIR}")
 target_link_libraries(glase_gui_tests PRIVATE OpenGL::GL glfw)
 target_compile_definitions(glase_gui_tests PRIVATE GLASE_ENABLE_SYSTEM_FONTS)
-if(WIN32)
-    target_link_libraries(glase_gui_tests PRIVATE user32 gdi32)
-elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    find_package(Fontconfig REQUIRED)
-    find_package(Freetype REQUIRED)
-    target_link_libraries(glase_gui_tests PRIVATE Fontconfig::Fontconfig Freetype::Freetype)
-else()
-    message(FATAL_ERROR "Workbench system fonts are supported on Windows and Linux.")
-endif()
+glase_link_system_font_libraries(glase_gui_tests PRIVATE)
 if(MSVC)
     target_compile_options(glase_gui_tests PRIVATE /W4)
 else()

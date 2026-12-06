@@ -101,6 +101,25 @@ jobs:
             echo "::endgroup::"
           done
 
+      # A host project adds GLASE with add_subdirectory and supplies its own
+      # Clay and GLAD. Disabling the packages proves glase::glase needs none.
+      - name: Check the CMake consumer targets
+        run: |
+          cmake -S tests/cmake/consumer -B build/consumer -G Ninja \
+            -DCMAKE_DISABLE_FIND_PACKAGE_OpenGL=ON -DCMAKE_DISABLE_FIND_PACKAGE_glfw3=ON \
+            -DCMAKE_DISABLE_FIND_PACKAGE_Fontconfig=ON -DCMAKE_DISABLE_FIND_PACKAGE_Freetype=ON \
+            -DCONSUMER_CLAY_DIR="$DEPS/clay" -DCONSUMER_GLAD_DIR="$DEPS/glad"
+          cmake --build build/consumer
+          ctest --test-dir build/consumer --output-on-failure --no-tests=error
+          cmake -S tests/cmake/consumer -B build/consumer-system-font -G Ninja \
+            -DCONSUMER_SYSTEM_FONT=ON \
+            -DCONSUMER_CLAY_DIR="$DEPS/clay" -DCONSUMER_GLAD_DIR="$DEPS/glad"
+          cmake --build build/consumer-system-font
+          ctest --test-dir build/consumer-system-font --output-on-failure --no-tests=error
+
+      - name: Check the unsupported-platform diagnostic (simulated macOS)
+        run: cmake -DBINARY_DIR=build/darwin-check -DGENERATOR=Ninja -P tests/cmake/check_unsupported_platform.cmake
+
       - name: Upload the CTest report
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -159,6 +178,21 @@ jobs:
           python -I .github/scripts/check_ctest_junit.py
           "$env:RUNNER_TEMP/ctest-windows.xml"
           unit.utf8 unit.measure unit.api unit.draw
+
+      - name: Check the CMake consumer targets
+        shell: pwsh
+        run: |
+          foreach ($variant in @('OFF', 'ON')) {
+            $build = "build/consumer-$variant"
+            cmake -S tests/cmake/consumer -B $build -G "Visual Studio 17 2022" -A x64 `
+              "-DCONSUMER_SYSTEM_FONT=$variant" `
+              "-DCONSUMER_CLAY_DIR=$env:DEPS/clay" "-DCONSUMER_GLAD_DIR=$env:DEPS/glad"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            cmake --build $build --config Debug
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            ctest --test-dir $build -C Debug --output-on-failure --no-tests=error
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
 
       - name: Upload the CTest report
         if: ${{ always() }}

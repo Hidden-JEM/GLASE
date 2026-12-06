@@ -57,6 +57,11 @@ cmake --build build
 ./build/glase_demo --check
 ```
 
+The demo builds by default when GLASE is the top-level CMake project. Pass
+`-DGLASE_BUILD_EXAMPLES=OFF` to configure only the `glase::glase` target. To
+use GLASE from another CMake project, see
+[the API guide](API.md#with-cmake).
+
 Use the path to `glase_demo.exe` on Windows (usually `build/Debug/glase_demo.exe` with a
 multi-config generator). Run without `--check` to keep the demo open and see the
 GLASE TEXT title. Scroll over the striped panel with the mouse wheel.

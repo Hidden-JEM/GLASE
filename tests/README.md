@@ -2,8 +2,9 @@
 
 This suite checks GLASE against what the [README](../README.md),
 [API guide](../API.md), and `glase.h` promise. It is a standalone CMake
-project, like the [GUI tests](gui/README.md), so the root `CMakeLists.txt`
-is unchanged. The GUI workbench remains a separate manual and `--check` test.
+project, like the [GUI tests](gui/README.md). It shares the platform font
+link setup with the root project through
+[`cmake/GlaseSystemFont.cmake`](../cmake/GlaseSystemFont.cmake). The GUI workbench remains a separate manual and `--check` test.
 
 | Suite | Needs | Covers |
 | --- | --- | --- |
@@ -57,3 +58,22 @@ and then runs the demo and workbench `--check` commands. CTest counts a test
 that exits with 77 as passed, so the job also reads CTest's JUnit report and
 fails if any expected test was skipped or missing. When you add a test, add its
 name to `EXPECTED_TESTS` in the workflow.
+
+## CMake consumer checks
+
+[`cmake/consumer`](cmake/consumer) is a host project that adds GLASE with
+`add_subdirectory`, supplies its own Clay and GLAD targets, and links
+`glase::glase` (or `glase::system_font` with `-DCONSUMER_SYSTEM_FONT=ON`)
+from two translation units, one of which defines `GLASE_IMPLEMENTATION`. Set
+`CONSUMER_CLAY_DIR` and `CONSUMER_GLAD_DIR` to the header directories. CI
+configures the base variant with `CMAKE_DISABLE_FIND_PACKAGE_<name>` for
+OpenGL, GLFW, Fontconfig and FreeType, so any new package requirement fails.
+
+[`cmake/check_unsupported_platform.cmake`](cmake/check_unsupported_platform.cmake)
+configures the root project and the workbench with `CMAKE_SYSTEM_NAME=Darwin`
+and system fonts enabled. It passes when each configure fails with the
+documented diagnostic before probing a compiler or package. It needs no Mac:
+
+```sh
+cmake -DBINARY_DIR=build/darwin-check -P tests/cmake/check_unsupported_platform.cmake
+```
