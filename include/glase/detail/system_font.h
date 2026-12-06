@@ -13,9 +13,21 @@ enum {
 };
 
 typedef struct Glase_System_Font {
+    /* The renderer stores a pointer to this first member. */
     Glase_Font font;
     Glase_Glyph glyphs[GLASE_SYSTEM_GLYPH_COUNT];
 } Glase_System_Font;
+
+static void glase_release_system_font(Glase_Renderer *renderer)
+{
+    if (!renderer->system_font)
+        return;
+
+    Glase_System_Font *system = (Glase_System_Font *)renderer->system_font;
+    renderer->system_font = NULL;
+    glDeleteTextures(1, &system->font.texture);
+    free(system);
+}
 
 #if defined(_WIN32)
 #include "system_font_windows.h"
