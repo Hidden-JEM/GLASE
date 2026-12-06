@@ -18,6 +18,8 @@ typedef struct Glase_Renderer {
     int rectangle_location;
     int layout_size_location;
     int color_location;
+    int radii_location;
+    int border_widths_location;
 } Glase_Renderer;
 
 /* Use a zero-initialized renderer and a current OpenGL 3.3 core context
@@ -27,7 +29,7 @@ typedef struct Glase_Renderer {
 bool glase_init(Glase_Renderer *renderer, char *error, int error_capacity);
 void glase_destroy(Glase_Renderer *renderer);
 
-/* Draw solid Clay rectangles and apply nested scissor commands in order.
+/* Draw Clay rectangle fills and borders with nested scissor commands in order.
  * Other command types are skipped. Use one color draw buffer and viewport.
  * The viewport covers the supplied framebuffer size for this draw.
  */
@@ -51,19 +53,53 @@ static const char *glase_vertex_source =
     "#version 330 core\n"
     "uniform vec4 rectangle;\n"
     "uniform vec2 layout_size;\n"
+    "out vec2 local_position;\n"
     "const vec2 corners[4] = vec2[4](vec2(0,0), vec2(1,0),"
     "                              vec2(0,1), vec2(1,1));\n"
     "void main() {\n"
-    "    vec2 position = rectangle.xy + corners[gl_VertexID] * rectangle.zw;\n"
+    "    local_position = corners[gl_VertexID] * rectangle.zw;\n"
+    "    vec2 position = rectangle.xy + local_position;\n"
     "    vec2 clip = position / layout_size * vec2(2,-2) + vec2(-1,1);\n"
     "    gl_Position = vec4(clip, 0, 1);\n"
     "}\n";
 
 static const char *glase_fragment_source =
     "#version 330 core\n"
+    "in vec2 local_position;\n"
+    "uniform vec4 rectangle;\n"
     "uniform vec4 color;\n"
+    "uniform vec4 radii;\n"
+    "uniform vec4 border_widths;\n"
     "out vec4 fragment_color;\n"
-    "void main() { fragment_color = color; }\n";
+    /* Each corner is a quarter ellipse, measured inward from its box corner. */
+    "bool inside_corner(vec2 point, vec2 radius) {\n"
+    "    if (any(lessThanEqual(radius, vec2(0))) ||"
+    "        any(greaterThanEqual(point, radius))) return true;\n"
+    "    vec2 delta = point / radius - vec2(1);\n"
+    "    return dot(delta, delta) <= 1.0;\n"
+    "}\n"
+    "bool inside_shape(vec2 point, vec2 size, vec4 rx, vec4 ry) {\n"
+    "    return inside_corner(point, vec2(rx.x, ry.x)) &&\n"
+    "           inside_corner(vec2(size.x - point.x, point.y), vec2(rx.y, ry.y)) &&\n"
+    "           inside_corner(vec2(point.x, size.y - point.y), vec2(rx.z, ry.z)) &&\n"
+    "           inside_corner(size - point, vec2(rx.w, ry.w));\n"
+    "}\n"
+    "void main() {\n"
+    "    vec2 size = rectangle.zw;\n"
+    "    if (!inside_shape(local_position, size, radii, radii)) discard;\n"
+    "    if (any(greaterThan(border_widths, vec4(0)))) {\n"
+    /* Move each inside edge inward by its own border width. */
+    "        vec2 inner_min = border_widths.xz;\n"
+    "        vec2 inner_size = size - inner_min - border_widths.yw;\n"
+    "        vec2 point = local_position - inner_min;\n"
+    "        vec4 rx = radii - border_widths.xyxy;\n"
+    "        vec4 ry = radii - border_widths.zzww;\n"
+    "        if (all(greaterThanEqual(point, vec2(0))) &&\n"
+    "            all(lessThan(point, inner_size)) &&\n"
+    "            inside_shape(point, inner_size, rx, ry)) discard;\n"
+    "    }\n"
+    "    fragment_color = color;\n"
+    "}\n";
 
 static bool glase_error(char *error, int capacity, const char *message)
 {
@@ -148,6 +184,8 @@ bool glase_init(Glase_Renderer *renderer, char *error, int error_capacity)
     renderer->rectangle_location = glGetUniformLocation(program, "rectangle");
     renderer->layout_size_location = glGetUniformLocation(program, "layout_size");
     renderer->color_location = glGetUniformLocation(program, "color");
+    renderer->radii_location = glGetUniformLocation(program, "radii");
+    renderer->border_widths_location = glGetUniformLocation(program, "border_widths");
     return true;
 }
 
@@ -179,6 +217,43 @@ static void glase_apply_clip(const Glase_Clip *clip, int framebuffer_height)
 {
     glScissor(clip->left, framebuffer_height - clip->bottom,
               clip->right - clip->left, clip->bottom - clip->top);
+}
+
+static float glase_nonnegative(float value)
+{
+    return value > 0.0f ? value : 0.0f;
+}
+
+static float glase_radius_scale(float extent, float radii_sum, float current)
+{
+    float limit = radii_sum > extent ? extent / radii_sum : 1.0f;
+    return limit < current ? limit : current;
+}
+
+static void glase_draw_shape(const Glase_Renderer *renderer, Clay_BoundingBox box,
+                             Clay_Color color, Clay_CornerRadius radii,
+                             Clay_BorderWidth widths)
+{
+    if (!(box.width > 0 && box.height > 0 && color.a > 0))
+        return;
+
+    float tl = glase_nonnegative(radii.topLeft);
+    float tr = glase_nonnegative(radii.topRight);
+    float bl = glase_nonnegative(radii.bottomLeft);
+    float br = glase_nonnegative(radii.bottomRight);
+    /* Keep all corners proportional when adjacent radii exceed an edge. */
+    float scale = glase_radius_scale(box.width, tl + tr, 1.0f);
+    scale = glase_radius_scale(box.width, bl + br, scale);
+    scale = glase_radius_scale(box.height, tl + bl, scale);
+    scale = glase_radius_scale(box.height, tr + br, scale);
+
+    glUniform4f(renderer->rectangle_location, box.x, box.y, box.width, box.height);
+    glUniform4f(renderer->color_location, color.r / 255.0f, color.g / 255.0f,
+                color.b / 255.0f, color.a / 255.0f);
+    glUniform4f(renderer->radii_location, tl * scale, tr * scale, bl * scale, br * scale);
+    glUniform4f(renderer->border_widths_location, widths.left, widths.right,
+                widths.top, widths.bottom);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
 void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands,
@@ -300,17 +375,17 @@ void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands
                 glDisable(GL_SCISSOR_TEST);
             continue;
         }
-        if (command->commandType != CLAY_RENDER_COMMAND_TYPE_RECTANGLE)
-            continue;
-
-        Clay_Color color = command->renderData.rectangle.backgroundColor;
-        if (!(box.width > 0 && box.height > 0 && color.a > 0))
-            continue;
-
-        glUniform4f(renderer->rectangle_location, box.x, box.y, box.width, box.height);
-        glUniform4f(renderer->color_location, color.r / 255.0f, color.g / 255.0f,
-                    color.b / 255.0f, color.a / 255.0f);
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        if (command->commandType == CLAY_RENDER_COMMAND_TYPE_RECTANGLE) {
+            Clay_RectangleRenderData rectangle = command->renderData.rectangle;
+            Clay_BorderWidth no_border = {0, 0, 0, 0, 0};
+            glase_draw_shape(renderer, box, rectangle.backgroundColor,
+                             rectangle.cornerRadius, no_border);
+        } else if (command->commandType == CLAY_RENDER_COMMAND_TYPE_BORDER) {
+            Clay_BorderRenderData border = command->renderData.border;
+            if (border.width.left || border.width.right ||
+                border.width.top || border.width.bottom)
+                glase_draw_shape(renderer, box, border.color, border.cornerRadius, border.width);
+        }
     }
 
     glBindVertexArray((GLuint)vertex_array);
