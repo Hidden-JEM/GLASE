@@ -7,8 +7,11 @@ owns its window, input, OpenGL loader, and frame loop. The demo uses GLFW and GL
 ## Draw a Clay layout
 
 Start with the [GLASE API guide](API.md) for a minimal C integration and
-instructions for drawing text and images. Define `GLASE_IMPLEMENTATION` in one
-source file. Each frame, build the UI in Clay and pass the commands from
+instructions for drawing text and images. Copy the full GLASE `include/` tree
+into your project, preserving its directory layout, and put that directory on
+the compiler's include path. Continue to include `glase.h` and define
+`GLASE_IMPLEMENTATION` in one source file. Each frame, build the UI in Clay and
+pass the commands from
 `Clay_EndLayout()` to `glase_draw` with the layout and framebuffer dimensions.
 
 ## Language and graphics compatibility
@@ -81,6 +84,19 @@ Windows uses GDI through the Windows SDK.
 
 The [standalone GUI tests](tests/gui/README.md) exercise GLASE in a file
 browser and settings panel, with a C99 frontend and a C++11 state model.
+
+## Renderer implementation
+
+`glase.h` declares the public API and loads the private headers in
+`include/glase/detail/` when `GLASE_IMPLEMENTATION` is defined.
+
+- `renderer.h` owns shaders and OpenGL renderer resources.
+- `draw.h` dispatches Clay commands, batches rectangles, applies clipping, and
+  saves and restores the host's OpenGL draw state.
+- `text.h` registers fonts, measures text, and draws glyphs.
+- `system_font.h` builds and registers the optional system font atlas.
+  `system_font_windows.h` and `system_font_linux.h` load and rasterize the
+  platform's font.
 
 ## Contributing
 
