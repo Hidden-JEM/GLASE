@@ -1,0 +1,182 @@
+# GLASE API guide
+
+GLASE consumes Clay v0.14 render commands and draws them into the host's
+current OpenGL draw framebuffer. The host supplies an OpenGL 3.3 core context
+with GLAD 2 loaded and owns the window, input, frame loop, and presentation.
+See the [GLFW example](examples/glfw_demo.c) for those pieces together.
+
+## Add GLASE to your application
+
+- Put `glase.h` and `clay.h` on your include path. The translation unit that
+  compiles GLASE also needs GLAD's `glad/gl.h`.
+- Define `GLASE_IMPLEMENTATION` in one translation unit before including
+  `glase.h`. Define `CLAY_IMPLEMENTATION` in one translation unit if the host
+  doesn't already provide Clay. These can be the same source file.
+- Compile that source into your application and supply your OpenGL and GLAD
+  setup. Adding GLASE requires no separate library target or GLFW dependency.
+  If you emit single-header GLAD in the same file, undefine
+  `GLAD_GL_IMPLEMENTATION` immediately after including `glad/gl.h`.
+- For an older C++ host, keep both headers in a C99 translation unit and
+  expose your own C functions with `extern "C"` declarations on the C++ side.
+  See [tested language modes](README.md#language-and-graphics-compatibility).
+
+## Draw a panel
+
+This example assumes one Clay context. Call `ui_init` on a zero-initialized
+`Ui` after making the host's OpenGL context current and loading GLAD. Call
+`ui_draw` after the host selects and clears its draw framebuffer and before
+it presents the frame. Call `ui_destroy` while the renderer's context is
+still current.
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+#define CLAY_IMPLEMENTATION
+#include <clay.h>
+
+#define GLASE_IMPLEMENTATION
+#include <glase.h>
+
+typedef struct Ui {
+    Glase_Renderer renderer;
+    void *arena_memory;
+} Ui;
+
+static void report_clay_error(Clay_ErrorData error)
+{
+    fprintf(stderr, "Clay: %.*s\n", (int)error.errorText.length,
+            error.errorText.chars);
+}
+
+bool ui_init(Ui *ui, Clay_Dimensions layout_size)
+{
+    char error[512] = {0};
+    if (!glase_init(&ui->renderer, error, sizeof(error))) {
+        fprintf(stderr, "GLASE initialization failed: %s\n", error);
+        return false;
+    }
+
+    uint32_t capacity = Clay_MinMemorySize();
+    ui->arena_memory = malloc(capacity);
+    if (!ui->arena_memory) {
+        glase_destroy(&ui->renderer);
+        return false;
+    }
+
+    Clay_Initialize(Clay_CreateArenaWithCapacityAndMemory(capacity, ui->arena_memory),
+                    layout_size,
+                    (Clay_ErrorHandler){ .errorHandlerFunction = report_clay_error });
+    return true;
+}
+
+void ui_draw(Ui *ui, Clay_Dimensions layout_size, int pixel_width, int pixel_height)
+{
+    if (pixel_width <= 0 || pixel_height <= 0 ||
+        layout_size.width <= 0 || layout_size.height <= 0)
+        return;
+
+    Clay_SetLayoutDimensions(layout_size);
+    Clay_BeginLayout();
+    CLAY({
+        .layout.sizing = { CLAY_SIZING_FIXED(180), CLAY_SIZING_FIXED(72) },
+        .backgroundColor = { 51, 98, 184, 255 },
+        .cornerRadius = CLAY_CORNER_RADIUS(12)
+    }) {}
+
+    glase_draw(&ui->renderer, Clay_EndLayout(), layout_size, pixel_width, pixel_height);
+}
+
+void ui_destroy(Ui *ui)
+{
+    glase_destroy(&ui->renderer);
+    Clay_SetCurrentContext(NULL);
+    free(ui->arena_memory);
+    ui->arena_memory = NULL;
+}
+```
+
+Use the same `layout_size` for Clay and GLASE. Pass the actual target
+framebuffer dimensions in pixels as the last two arguments, even when the
+layout dimensions match the window size. For example, an 800 × 600 layout
+might be drawn to a 1600 × 1200 framebuffer. Build a fresh command list each
+frame and render it before beginning the next Clay layout. For pointer input
+and scrolling, feed events to Clay before layout as in the GLFW example.
+
+## API reference
+
+| Function | Contract |
+| --- | --- |
+| `glase_init(renderer, error, error_capacity)` | Initializes a zero-initialized renderer. The renderer owns its GL program and vertex array. A failure returns `false`. Pass `NULL, 0` to omit diagnostics. |
+| `glase_draw(renderer, commands, layout_size, framebuffer_width, framebuffer_height)` | Draws Clay commands in order to the bound draw framebuffer. The call borrows the commands and finishes submitting them before returning. Empty commands and nonpositive dimensions are skipped. |
+| `glase_set_fonts(renderer, fonts, count)` | Registers a borrowed array indexed by Clay's `fontId`. Pass `NULL, 0` to clear it. |
+| `glase_measure_text(text, config, renderer)` | Accepts a Clay string slice and font settings and returns the text dimensions in layout units. Pass the renderer as the callback's user data. Measurement does not issue OpenGL calls. |
+| `glase_destroy(renderer)` | Releases GLASE's GL objects and clears the borrowed font registration. The host releases its own textures and Clay arena. |
+
+Treat `Glase_Renderer` fields as implementation details. Keep an initialized
+instance at a stable address while Clay holds it as callback user data. Use
+and destroy the renderer with its owning OpenGL context current.
+
+## Text and font atlases
+
+Register the font table before laying out any text:
+
+```c
+glase_set_fonts(&ui.renderer, fonts, font_count);
+Clay_SetMeasureTextFunction(glase_measure_text, &ui.renderer);
+```
+
+- `Glase_Font` points to a host-owned `GL_TEXTURE_2D` coverage atlas and a
+  glyph array sorted by Unicode code point. `nominal_size` and `line_height`
+  describe the size at which the metrics were generated. The red channel
+  stores coverage from zero to one.
+- `Glase_Glyph` describes the advance, offsets, drawable size, and UVs for one
+  code point. Offsets are from the pen and the top of the natural line. A
+  space can have an advance and zero drawable size. GLASE scales the metrics
+  by Clay's requested font size divided by `nominal_size`.
+- GLASE measures and renders UTF-8 code points using the same advances and
+  letter spacing. It uses U+FFFD when a glyph is missing and the atlas
+  includes that entry. Clay wraps and positions the lines. This path covers
+  simple text without shaping, kerning, or bidirectional layout.
+
+Keep the font table, glyph arrays, and textures valid through layout and
+draw. The host builds or loads the atlas and sets its sampling parameters.
+See the [demo bitmap atlas](examples/demo_font.h) for a small working example.
+
+## Images
+
+Set Clay's `.image.imageData` to the address of a `Glase_Image` descriptor.
+The host owns the descriptor and the straight-alpha RGBA `GL_TEXTURE_2D` it
+names. Both must remain valid through `glase_draw`.
+
+```c
+Glase_Image icon = {
+    .texture = icon_texture,
+    .u0 = 0.0f, .v0 = 1.0f, .u1 = 1.0f, .v1 = 0.0f
+};
+CLAY({
+    .layout.sizing = {CLAY_SIZING_FIXED(48), CLAY_SIZING_FIXED(48)},
+    .image.imageData = &icon
+}) {}
+```
+
+The UV pairs mark the top-left and bottom-right image corners. The example
+maps the full texture with its top edge at `v = 1`. Swap the V values if the
+first uploaded row is the image's top row. An all-zero Clay background color
+leaves the image untinted. Other colors multiply the texture's color and alpha.
+
+## OpenGL drawing contract
+
+GLASE handles rectangle fills, borders, nested scissor commands, text, and
+images. Other Clay commands, including custom commands, are skipped. The
+renderer preserves command order, including when it batches consecutive
+square-corner rectangle fills.
+
+Use one viewport and one color draw buffer with global blend factors and
+equations. GLASE uses the full supplied framebuffer as its viewport during
+the UI pass. Clay's scissor commands define clipping within that pass. GLASE
+saves and restores the host's viewport, scissor box and enable state, program,
+vertex array, color mask, blend settings, and other raster state it changes.
+Text and image drawing also restore the active texture unit and the unit-zero
+2D texture and sampler bindings. The host controls the framebuffer binding,
+clear, and swap.
