@@ -109,6 +109,14 @@ void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands
 
 #include <glad/gl.h>
 
+/* Private implementation headers, in dependency order. Each one checks that
+ * it is included from here and after the headers it uses:
+ *   renderer.h     shaders, glase_init/destroy, glase_error, GLASE_TEXTURE_*
+ *   text.h         fonts, UTF-8, measurement, glyph drawing (uses renderer.h)
+ *   system_font.h  optional system font atlas and its platform backends
+ *                  (uses renderer.h and text.h)
+ *   draw.h         glase_draw, batching, clipping, GL state (uses all above)
+ */
 #include "glase/detail/renderer.h"
 #include "glase/detail/text.h"
 #ifdef GLASE_ENABLE_SYSTEM_FONTS

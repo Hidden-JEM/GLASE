@@ -52,6 +52,39 @@ foreach(test utf8 measure api draw)
     set_tests_properties(unit.${test} PROPERTIES LABELS unit)
 endforeach()
 
+# Private headers: including one directly, or out of order, must fail at
+# compile time with a clear diagnostic. Each case is a compile-only target
+# outside ALL that unit.private_headers builds and expects to fail.
+set(GLASE_PRIVATE_HEADER_CASES)
+function(glase_private_header_case name source expected)
+    set(file "${CMAKE_CURRENT_BINARY_DIR}/private_headers/${name}.c")
+    file(WRITE "${file}" "${source}")
+    add_library(glase_private_header_${name} OBJECT EXCLUDE_FROM_ALL "${file}")
+    target_include_directories(glase_private_header_${name} PRIVATE ../include)
+    target_include_directories(glase_private_header_${name} SYSTEM PRIVATE
+        "${GLASE_CLAY_INCLUDE_DIR}" "${GLASE_GLAD_INCLUDE_DIR}")
+    set(GLASE_PRIVATE_HEADER_CASES ${GLASE_PRIVATE_HEADER_CASES} "${name}=${expected}" PARENT_SCOPE)
+endfunction()
+foreach(header renderer text draw system_font system_font_linux system_font_windows)
+    glase_private_header_case(direct_${header}
+        "#include <glase/detail/${header}.h>\n"
+        "glase/detail/${header}\\.h is private")
+endforeach()
+glase_private_header_case(text_before_renderer
+    "#define GLASE_IMPLEMENTATION_INCLUDED\n#include <glase/detail/text.h>\n"
+    "glase/detail/text\\.h requires glase/detail/renderer\\.h")
+glase_private_header_case(draw_before_text
+    "#define GLASE_IMPLEMENTATION_INCLUDED\n#include <glase/detail/draw.h>\n"
+    "glase/detail/draw\\.h requires glase/detail/renderer\\.h and text\\.h")
+glase_private_header_case(system_font_before_text
+    "#define GLASE_IMPLEMENTATION_INCLUDED\n#include <glase/detail/system_font.h>\n"
+    "glase/detail/system_font\\.h requires glase/detail/text\\.h")
+add_test(NAME unit.private_headers
+    COMMAND "${CMAKE_COMMAND}" -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DCONFIG=$<CONFIG>
+            "-DCASES=${GLASE_PRIVATE_HEADER_CASES}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/private_headers/check.cmake")
+set_tests_properties(unit.private_headers PROPERTIES LABELS unit)
+
 # System font glyph extraction runs each platform's font backend without a GPU.
 if(GLASE_TEST_SYSTEM_FONT AND (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     glase_test_target(glase_test_system_glyphs unit/test_system_glyphs.c)

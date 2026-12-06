@@ -3,6 +3,14 @@
  * Licensed under the MIT License. See LICENSE in the project root.
  */
 
+/* Private GLASE implementation header: the GDI system font backend.
+ * Implements the backend contract documented in system_font.h, which
+ * includes this file.
+ */
+#ifndef GLASE_DETAIL_SYSTEM_FONT_H
+#error "glase/detail/system_font_windows.h is private. Include glase.h with GLASE_IMPLEMENTATION and GLASE_ENABLE_SYSTEM_FONTS defined."
+#endif
+
 #include <windows.h>
 
 typedef struct Glase_System_Source {
@@ -87,7 +95,7 @@ static bool glase_system_glyph(Glase_System_Source *source, Glase_Glyph *glyph,
 
     unsigned char bitmap[GLASE_SYSTEM_CELL * GLASE_SYSTEM_CELL];
     unsigned int row_bytes = (metrics.gmBlackBoxX + 3u) & ~3u;
-    if (metrics.gmBlackBoxX > GLASE_SYSTEM_CELL - 2 || metrics.gmBlackBoxY > GLASE_SYSTEM_CELL - 2 ||
+    if (metrics.gmBlackBoxX > GLASE_SYSTEM_GLYPH_MAX || metrics.gmBlackBoxY > GLASE_SYSTEM_GLYPH_MAX ||
         bytes > sizeof(bitmap) || bytes < row_bytes * metrics.gmBlackBoxY)
         return false;
     if (GetGlyphOutlineW(source->dc, index, format, &metrics, bytes, bitmap,

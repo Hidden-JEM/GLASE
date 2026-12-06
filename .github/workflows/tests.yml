@@ -30,7 +30,7 @@ jobs:
       # the job instead of counting as passed.
       EXPECTED_TESTS: >-
         unit.utf8 unit.measure unit.api unit.draw unit.system_glyphs
-        render.pixels render.system_font
+        unit.private_headers render.pixels render.system_font
       LIBGL_ALWAYS_SOFTWARE: "1"
       GALLIUM_DRIVER: llvmpipe
       ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
@@ -153,12 +153,12 @@ jobs:
           --output-on-failure --no-tests=error
           --output-junit "$env:RUNNER_TEMP/ctest-windows.xml"
 
-      - name: Require all four tests to run
+      - name: Require all five tests to run
         shell: pwsh
         run: >
           python -I .github/scripts/check_ctest_junit.py
           "$env:RUNNER_TEMP/ctest-windows.xml"
-          unit.utf8 unit.measure unit.api unit.draw
+          unit.utf8 unit.measure unit.api unit.draw unit.private_headers
 
       - name: Upload the CTest report
         if: ${{ always() }}
