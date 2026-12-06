@@ -6,27 +6,10 @@ owns its window, input, OpenGL loader, and frame loop. The demo uses GLFW and GL
 
 ## Draw a Clay layout
 
-Add `include/glase.h` and Clay v0.14's `clay.h` to your include paths. Include
-`glase.h` wherever you use the renderer and define `GLASE_IMPLEMENTATION` before
-including it in exactly one translation unit. Define `CLAY_IMPLEMENTATION` in
-exactly one translation unit if your application does not already provide Clay.
-Provide your existing GLAD 2 OpenGL headers and implementation.
-If you use GLAD's single-header mode in the same file, undefine
-`GLAD_GL_IMPLEMENTATION` after including `glad/gl.h` so GLASE can include
-the GLAD declarations without emitting the implementation again.
-
-1. Make an OpenGL 3.3 core or newer context current and load its functions with GLAD.
-2. Zero-initialize a `Glase_Renderer` and call `glase_init`.
-3. Build a Clay layout each frame and pass the result of `Clay_EndLayout()` to
-   `glase_draw`, along with the dimensions used for layout and the current
-   framebuffer size in pixels. The renderer uses the currently bound draw
-   framebuffer. The host chooses when to clear and present it.
-4. Call `glase_destroy` with the context current before destroying the context.
-
-GLASE draws rectangle fills and borders with per-corner radii, per-side border
-widths, and alpha. It applies nested Clay scissor commands in order and restores
-the host's scissor box and enable state after drawing. Use a single viewport
-and color draw buffer with global blend factors and equations.
+Start with the [GLASE API guide](API.md) for a minimal C integration and
+instructions for drawing text and images. Define `GLASE_IMPLEMENTATION` in one
+source file. Each frame, build the UI in Clay and pass the commands from
+`Clay_EndLayout()` to `glase_draw` with the layout and framebuffer dimensions.
 
 ## Language and graphics compatibility
 
@@ -47,47 +30,6 @@ still need verification.
 
 The drawing code requires an OpenGL 3.3 core context and GLAD 2. The GLFW and
 CMake prerequisites below apply to building the example.
-
-## Draw text
-
-Supply a `Glase_Font` table indexed by Clay's `fontId`. Each font describes a
-host-owned OpenGL coverage atlas, its nominal size and natural line height,
-and glyphs sorted by Unicode code point. Glyph geometry, advance, and offsets
-use the nominal font units. Glyph UVs identify the top-left and bottom-right
-positions in the atlas, and the shader reads coverage from the red channel.
-Keep the atlas and glyph table valid during layout and drawing.
-
-Register the table with `glase_set_fonts` and use
-`Clay_SetMeasureTextFunction(glase_measure_text, &renderer)`. Measurement and
-drawing use the same advances, font size, and letter spacing. The renderer
-draws Clay's wrapped lines in order with the active clip. It supports UTF-8
-code-point lookup and uses U+FFFD for missing glyphs when supplied. Shaping,
-kerning, bidirectional layout, and atlas generation are outside this text path.
-The demo builds a small bitmap atlas. Hosts can generate a larger atlas with a
-tool such as FreeType without adding a font library dependency to GLASE.
-
-## Draw images
-
-Pass a pointer to a `Glase_Image` as Clay's `.image.imageData`. The host owns
-the descriptor and its OpenGL `GL_TEXTURE_2D` texture. Keep both valid until the
-frame's commands have been drawn. Use an RGBA texture with straight alpha and
-set its sampling parameters in the host.
-
-```c
-Glase_Image icon = {
-    .texture = icon_texture,
-    .u0 = 0.0f, .v0 = 1.0f, .u1 = 1.0f, .v1 = 0.0f
-};
-CLAY({
-    .layout.sizing = {CLAY_SIZING_FIXED(48), CLAY_SIZING_FIXED(48)},
-    .image.imageData = &icon
-}) {}
-```
-
-This maps the full texture with its top edge at `v = 1`. Swap the V coordinates
-if the first uploaded row is the top of the image, as in the GLFW demo. UVs
-can also select a subregion. An all-zero Clay background color leaves the
-image untinted. Other colors tint the image and multiply its alpha.
 
 ## Build the GLFW demo
 
