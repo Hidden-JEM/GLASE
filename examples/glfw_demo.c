@@ -51,7 +51,12 @@ static Clay_RenderCommandArray layout_ui(Clay_Dimensions size)
     }) {
         CLAY({
             .layout.sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(52) },
-            .backgroundColor = { 51, 98, 184, 255 }
+            .backgroundColor = { 51, 98, 184, 255 },
+            .cornerRadius = { .topLeft = 18, .topRight = 10, .bottomRight = 14 },
+            .border = {
+                .color = { 122, 173, 255, 255 },
+                .width = { .left = 5, .right = 10, .top = 3, .bottom = 7 }
+            }
         }) {}
         CLAY({
             .layout = {
@@ -123,6 +128,48 @@ static bool check_nested_clips(const Glase_Renderer *renderer, int width, int he
            matches_pixel(width * 8 / 10, height / 5, 0, 0, 255);
 }
 
+static bool matches_layout_pixel(int x, int y, int width, int height,
+                                  int red, int green, int blue)
+{
+    return matches_pixel(x * width / 100, height - 1 - y * height / 100,
+                         red, green, blue);
+}
+
+static bool check_shapes(const Glase_Renderer *renderer, int width, int height)
+{
+    Clay_RenderCommand commands[] = {
+        { .commandType = CLAY_RENDER_COMMAND_TYPE_SCISSOR_START,
+          .boundingBox = {0, 0, 100, 77}, .renderData.clip = {false, true} },
+        { .commandType = CLAY_RENDER_COMMAND_TYPE_RECTANGLE,
+          .boundingBox = {20, 20, 60, 60},
+          .renderData.rectangle = {
+              .backgroundColor = {0, 255, 0, 255}, .cornerRadius = {.topLeft = 18}
+          } },
+        { .commandType = CLAY_RENDER_COMMAND_TYPE_BORDER,
+          .boundingBox = {20, 20, 60, 60},
+          .renderData.border = {
+              .color = {255, 0, 0, 255}, .cornerRadius = {.topLeft = 18},
+              .width = {.left = 4, .right = 12, .top = 8, .bottom = 6}
+          } },
+        { .commandType = CLAY_RENDER_COMMAND_TYPE_SCISSOR_END }
+    };
+    int count = (int)(sizeof(commands) / sizeof(commands[0]));
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glase_draw(renderer, (Clay_RenderCommandArray){ count, count, commands },
+               (Clay_Dimensions){100, 100}, width, height);
+    return matches_layout_pixel(21, 21, width, height, 0, 0, 0) &&
+           matches_layout_pixel(78, 21, width, height, 255, 0, 0) &&
+           matches_layout_pixel(22, 50, width, height, 255, 0, 0) &&
+           matches_layout_pixel(26, 50, width, height, 0, 255, 0) &&
+           matches_layout_pixel(70, 50, width, height, 255, 0, 0) &&
+           matches_layout_pixel(66, 50, width, height, 0, 255, 0) &&
+           matches_layout_pixel(50, 25, width, height, 255, 0, 0) &&
+           matches_layout_pixel(50, 30, width, height, 0, 255, 0) &&
+           matches_layout_pixel(50, 75, width, height, 255, 0, 0) &&
+           matches_layout_pixel(50, 78, width, height, 0, 0, 0);
+}
+
 static bool draw_frame(GLFWwindow *window, const Glase_Renderer *renderer,
                        bool check, float layout_scale, float delta_time)
 {
@@ -172,6 +219,7 @@ static bool draw_frame(GLFWwindow *window, const Glase_Renderer *renderer,
             !matches_pixel(framebuffer_width / 2, row_y, 222, 166, 72) ||
             !matches_pixel(framebuffer_width / 2, below_panel, 15, 20, 28) ||
             !check_nested_clips(renderer, framebuffer_width, framebuffer_height) ||
+            !check_shapes(renderer, framebuffer_width, framebuffer_height) ||
             glGetError() != GL_NO_ERROR) {
             fprintf(stderr, "GLASE frame check failed at %dx%d.\n", width, height);
             return false;
@@ -267,7 +315,7 @@ int main(int argc, char **argv)
             fprintf(stderr, "GLASE demo scroll input check failed.\n");
             goto cleanup;
         }
-        puts("GLASE frame, nested clipping, and scroll input checks passed.");
+        puts("GLASE frame, shape, nested clipping, and scroll input checks passed.");
     } else {
         double previous_frame = glfwGetTime();
         while (!glfwWindowShouldClose(window)) {
