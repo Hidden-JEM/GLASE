@@ -79,6 +79,9 @@ Fontconfig and FreeType packages. FreeType offers the
 [FreeType License](https://freetype.org/license) as a permissive option.
 Windows uses GDI through the Windows SDK.
 
+The [standalone GUI tests](tests/gui/README.md) exercise GLASE in a file
+browser and settings panel, with a C99 frontend and a C++11 state model.
+
 ## Contributing
 
 Use [GitHub Issues](https://github.com/Hidden-JEM/GLASE/issues) to report a bug
