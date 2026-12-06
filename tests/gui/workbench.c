@@ -21,7 +21,6 @@
 #define GLASE_IMPLEMENTATION
 #include <glase.h>
 
-#include "font.h"
 #include "model.h"
 
 typedef struct Palette {
@@ -497,8 +496,6 @@ int main(int argc, char **argv)
 
     int result = EXIT_FAILURE;
     App app = {0};
-    Glase_Font font = {0};
-    Glase_Glyph glyphs[WORKBENCH_GLYPH_COUNT];
     void *arena = NULL;
     glfwSetWindowSizeLimits(window, 880, 520, GLFW_DONT_CARE, GLFW_DONT_CARE);
     glfwMakeContextCurrent(window);
@@ -512,10 +509,6 @@ int main(int argc, char **argv)
         fprintf(stderr, "GLASE initialization failed: %s\n", error);
         goto cleanup;
     }
-    if (!workbench_create_font(&font, glyphs)) {
-        fprintf(stderr, "Could not create the test glyph atlas.\n");
-        goto cleanup;
-    }
     uint32_t capacity = Clay_MinMemorySize();
     arena = malloc(capacity);
     if (!arena)
@@ -523,8 +516,10 @@ int main(int argc, char **argv)
     Clay_Initialize(Clay_CreateArenaWithCapacityAndMemory(capacity, arena),
                     (Clay_Dimensions){1080, 680},
                     (Clay_ErrorHandler){.errorHandlerFunction = clay_error, .userData = &app});
-    glase_set_fonts(&app.renderer, &font, 1);
-    Clay_SetMeasureTextFunction(glase_measure_text, &app.renderer);
+    if (!glase_use_system_font(&app.renderer, error, sizeof(error))) {
+        fprintf(stderr, "Could not load the Workbench system font: %s\n", error);
+        goto cleanup;
+    }
     glfwSetWindowUserPointer(window, &app);
     glfwSetKeyCallback(window, key_input);
     glfwSetMouseButtonCallback(window, mouse_input);
@@ -550,10 +545,9 @@ int main(int argc, char **argv)
     result = EXIT_SUCCESS;
 
 cleanup:
-    free(arena);
     glase_destroy(&app.renderer);
-    if (font.texture)
-        glDeleteTextures(1, &font.texture);
+    Clay_SetCurrentContext(NULL);
+    free(arena);
     glfwDestroyWindow(window);
     glfwTerminate();
     return result;

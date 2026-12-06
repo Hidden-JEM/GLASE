@@ -16,9 +16,11 @@ interface.
 ## Build and run
 
 Use the OpenGL, GLFW, Clay v0.14, and GLAD 2 prerequisites from the
-[project README](../../README.md). Workbench builds its glyph atlas at
-runtime from small bitmap patterns in `font.c`. It runs without a font
-library or a system font file.
+[project README](../../README.md). Workbench loads the default system font
+with `glase_use_system_font()`. Windows uses the Windows SDK. Linux and WSL
+require the Fontconfig and FreeType development packages, named
+`libfontconfig1-dev` and `libfreetype6-dev` on Ubuntu. Run the app without a
+font path to use the system default.
 
 From the GLASE repository root:
 
