@@ -111,7 +111,7 @@ and scrolling, feed events to Clay before layout as in the GLFW example.
 | --- | --- |
 | `glase_init(renderer, error, error_capacity)` | Initializes a zero-initialized renderer. The renderer owns its GL program and vertex array. A failure returns `false`. Pass `NULL, 0` to omit diagnostics. |
 | `glase_draw(renderer, commands, layout_size, framebuffer_width, framebuffer_height)` | Draws Clay commands in order to the bound draw framebuffer. The call borrows the commands and finishes submitting them before returning. Empty commands and nonpositive dimensions are skipped. |
-| `glase_use_system_font(renderer, error, error_capacity)` | With system font support enabled, selects the installed UI face as font ID 0, registers Clay's measurement callback, and resets its measurement cache. Requires initialized GLASE and a current Clay context. Returns `false` on failure and leaves the previous font registration in place. |
+| `glase_use_system_font(renderer, error, error_capacity)` | With system font support enabled, selects the installed UI face as font ID 0, registers Clay's measurement callback, and resets its measurement cache. Requires initialized GLASE and a current Clay context. Returns `false` on failure and leaves the previous font registration in place. A failed atlas upload can leave an OpenGL error for the host to inspect. |
 | `glase_set_fonts(renderer, fonts, count)` | Registers a borrowed array indexed by Clay's `fontId`. Pass `NULL, 0` to clear it. |
 | `glase_measure_text(text, config, renderer)` | Accepts a Clay string slice and font settings and returns the text dimensions in layout units. Pass the renderer as the callback's user data. Measurement does not issue OpenGL calls. |
 | `glase_destroy(renderer)` | Releases GLASE's GL objects and clears the borrowed font registration. The host releases its own textures and Clay arena. |
@@ -171,12 +171,17 @@ Clay_SetMeasureTextFunction(glase_measure_text, &ui.renderer);
   space can have an advance and zero drawable size. GLASE scales the metrics
   by Clay's requested font size divided by `nominal_size`.
 - GLASE measures and renders UTF-8 code points using the same advances and
-  letter spacing. It uses U+FFFD when a glyph is missing and the atlas
-  includes that entry. Clay wraps and positions the lines. This path covers
-  simple text without shaping, kerning, or bidirectional layout.
+  letter spacing. Direct calls to `glase_measure_text` include one spacing
+  increment after every decoded code point, including the last. Empty slices
+  have zero width. Clay accounts for trailing spacing when measuring a
+  natural line. GLASE uses U+FFFD for missing glyphs and maximal subparts of
+  malformed UTF-8 when the atlas includes that entry. Clay wraps and positions
+  the lines. This path covers simple text without shaping, kerning, or
+  bidirectional layout.
 
-Keep the font table, glyph arrays, and textures valid through layout and
-draw. The host builds or loads the atlas and sets its sampling parameters.
+Supply counts that match the borrowed font and glyph arrays. Keep the font
+table, glyph arrays, and textures valid through layout and draw. The host
+builds or loads the atlas and sets its sampling parameters.
 If you swap font tables after laying out text, call
 `Clay_ResetMeasureTextCache()` on the affected Clay context before the next
 layout. The custom atlas path also works with system font support disabled.

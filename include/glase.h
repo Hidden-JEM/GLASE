@@ -63,22 +63,27 @@ typedef struct Glase_Renderer {
 
 /* Use a zero-initialized renderer and a current OpenGL 3.3 core context
  * with GLAD 2 loaded. Destroy the renderer before destroying its context.
+ * Reinitializing a live renderer fails and leaves it intact.
  * On failure, an optional diagnostic buffer receives a terminated string.
  */
 bool glase_init(Glase_Renderer *renderer, char *error, int error_capacity);
 void glase_destroy(Glase_Renderer *renderer);
 
 /* Register a borrowed font table indexed by Clay fontId. Keep it and its GL
- * textures valid during measurement and drawing. NULL clears the table.
- * Wire the measurement callback with Clay_SetMeasureTextFunction.
+ * textures valid during measurement and drawing. Supply accurate array counts
+ * and sort each glyph array by code point. NULL clears the table.
  */
 void glase_set_fonts(Glase_Renderer *renderer, const Glase_Font *fonts, int count);
+/* Register with Clay_SetMeasureTextFunction. Nonempty runs include trailing
+ * letter spacing. A NULL renderer returns zero dimensions.
+ */
 Clay_Dimensions glase_measure_text(Clay_StringSlice text, Clay_TextElementConfig *config,
                                  void *renderer);
 
 #ifdef GLASE_ENABLE_SYSTEM_FONTS
 /* Select the OS font as fontId 0 and register measurement on the current
  * Clay context. Requires initialized Clay and the renderer's GL context.
+ * A failed atlas upload can leave an OpenGL error for the host to inspect.
  */
 bool glase_use_system_font(Glase_Renderer *renderer, char *error, int error_capacity);
 #endif

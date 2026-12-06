@@ -218,8 +218,24 @@ static bool check_text(Glase_Renderer *renderer, int width, int height)
     Clay_Dimensions measured = glase_measure_text(text, &config, renderer);
     Clay_StringSlice missing = { .length = 2, .chars = "\xc3\xa9" };
     Clay_Dimensions fallback = glase_measure_text(missing, &config, renderer);
-    if (measured.width != 36 || measured.height != 18 || fallback.width != 12)
+    Clay_Dimensions no_renderer = glase_measure_text(text, &config, NULL);
+    Clay_Dimensions empty = glase_measure_text((Clay_StringSlice){0}, &config, renderer);
+    Clay_StringSlice truncated = {.length = 2, .chars = "\xe2\x82"};
+    Clay_StringSlice interrupted = {.length = 3, .chars = "\xe2\x82" "L"};
+    Clay_StringSlice replacement = {.length = 4, .chars = "\xef\xbf\xbd" "L"};
+    if (measured.width != 38 || measured.height != 18 || fallback.width != 14 ||
+        no_renderer.width != 0 || no_renderer.height != 0 || empty.width != 0 ||
+        glase_measure_text(truncated, &config, renderer).width != fallback.width ||
+        glase_measure_text(interrupted, &config, renderer).width !=
+        glase_measure_text(replacement, &config, renderer).width)
         return false;
+
+    const char *restricted[] = {"\xe0\x9f", "\xed\xa0", "\xf0\x8f", "\xf4\x90"};
+    for (size_t i = 0; i < sizeof(restricted) / sizeof(restricted[0]); ++i) {
+        Clay_StringSlice invalid = {.length = 2, .chars = restricted[i]};
+        if (glase_measure_text(invalid, &config, renderer).width != 2 * fallback.width)
+            return false;
+    }
 
     Clay_RenderCommand commands[] = {
         { .commandType = CLAY_RENDER_COMMAND_TYPE_SCISSOR_START,
@@ -248,13 +264,59 @@ static bool check_text(Glase_Renderer *renderer, int width, int height)
            matches_layout_pixel(22, 32, width, height, 0, 0, 0);
 }
 
-static bool check_wrapping(void)
+static bool check_spaced_layout(const Glase_Renderer *renderer, int width, int height)
+{
+    const uint16_t spacings[] = {0, 3, 6};
+    const float expected_widths[] = {86, 128, 170};
+    const Clay_LayoutAlignmentX alignments[] = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_X_RIGHT};
+    for (int alignment = 0; alignment < 2; ++alignment) {
+        for (int i = 0; i < 3; ++i) {
+            Clay_Dimensions size = {(float)width, (float)height};
+            Clay_SetLayoutDimensions(size);
+            Clay_BeginLayout();
+            CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(200), CLAY_SIZING_FIXED(30)},
+                             .childAlignment = {.x = alignments[alignment]}},
+                  .clip = {.horizontal = true, .vertical = true}}) {
+                CLAY_TEXT(CLAY_STRING("GLASE TEST TEXT"), CLAY_TEXT_CONFIG({
+                    .fontSize = 8, .letterSpacing = spacings[i],
+                    .textColor = {255, 255, 255, 255}
+                }));
+            }
+            Clay_RenderCommandArray commands = Clay_EndLayout();
+            glClearColor(0, 0, 0, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+            glase_draw(renderer, commands, size, width, height);
+            int text_count = 0;
+            for (int j = 0; j < commands.length; ++j) {
+                const Clay_RenderCommand *command = &commands.internalArray[j];
+                if (command->commandType != CLAY_RENDER_COMMAND_TYPE_TEXT)
+                    continue;
+                float expected_x = (200 - expected_widths[i]) / (alignment == 0 ? 2 : 1);
+                if (command->boundingBox.width != expected_widths[i] ||
+                    command->boundingBox.x != expected_x)
+                    return false;
+                /* The top row of the final T ends one pixel before its advance. */
+                int right = (int)(expected_x + expected_widths[i]);
+                int row = height - 2 - (int)command->boundingBox.y;
+                if (!matches_pixel(right - 2, row, 255, 255, 255) ||
+                    !matches_pixel(right - 1, row, 0, 0, 0))
+                    return false;
+                ++text_count;
+            }
+            if (clay_failed || text_count != 1)
+                return false;
+        }
+    }
+    return true;
+}
+
+static bool check_wrapping(Glase_Renderer *renderer, uint16_t spacing, float max_width)
 {
     Clay_SetLayoutDimensions((Clay_Dimensions){100, 100});
     Clay_BeginLayout();
-    CLAY({ .layout.sizing = { CLAY_SIZING_FIXED(36), CLAY_SIZING_GROW(0) } }) {
+    CLAY({ .layout.sizing = { CLAY_SIZING_FIXED(max_width), CLAY_SIZING_GROW(0) } }) {
         CLAY_TEXT(CLAY_STRING("GLASE TEXT"), CLAY_TEXT_CONFIG({
-            .fontSize = 8, .textColor = {255, 255, 255, 255}
+            .fontSize = 8, .letterSpacing = spacing, .textColor = {255, 255, 255, 255}
         }));
     }
     Clay_RenderCommandArray commands = Clay_EndLayout();
@@ -262,12 +324,32 @@ static bool check_wrapping(void)
     for (int i = 0; i < commands.length; ++i) {
         const Clay_RenderCommand *command = &commands.internalArray[i];
         if (command->commandType == CLAY_RENDER_COMMAND_TYPE_TEXT) {
-            if (command->boundingBox.width > 36)
+            if (command->boundingBox.width > max_width)
                 return false;
+            if (spacing) {
+                Clay_TextElementConfig config = {.fontSize = 8, .letterSpacing = spacing};
+                float advance = glase_measure_text(command->renderData.text.stringContents,
+                                                   &config, renderer).width - spacing;
+                if (command->boundingBox.width != advance)
+                    printf("Clay wrapped line %d: box %.0f px, glyph advance %.0f px.\n",
+                           lines + 1, command->boundingBox.width, advance);
+            }
             ++lines;
         }
     }
     return !clay_failed && lines == 2;
+}
+
+static bool check_duplicate_init(Glase_Renderer *renderer)
+{
+    GLuint program = renderer->program;
+    GLuint vertex_array = renderer->vertex_array;
+    const Glase_Font *fonts = renderer->fonts;
+    int font_count = renderer->font_count;
+    char error[128] = {0};
+    return !glase_init(renderer, error, sizeof(error)) && error[0] &&
+           renderer->program == program && renderer->vertex_array == vertex_array &&
+           renderer->fonts == fonts && renderer->font_count == font_count;
 }
 
 static bool check_image(const Glase_Renderer *renderer, int width, int height)
@@ -548,6 +630,10 @@ int main(int argc, char **argv)
     Clay_SetMeasureTextFunction(glase_measure_text, &renderer);
 
     if (check) {
+        if (!check_duplicate_init(&renderer)) {
+            fprintf(stderr, "GLASE duplicate initialization check failed.\n");
+            goto cleanup;
+        }
         glfwPollEvents();
         if (!draw_frame(window, &renderer, true, 1.0f, 0.0f))
             goto cleanup;
@@ -581,12 +667,19 @@ int main(int argc, char **argv)
             fprintf(stderr, "GLASE demo scroll input check failed.\n");
             goto cleanup;
         }
-        if (!check_wrapping()) {
-            fprintf(stderr, "GLASE text wrapping check failed.\n");
+        glfwGetFramebufferSize(window, &width, &height);
+        if (!check_spaced_layout(&renderer, width, height) ||
+            !check_wrapping(&renderer, 0, 36) || !check_wrapping(&renderer, 3, 54)) {
+            fprintf(stderr, "GLASE text spacing or wrapping check failed.\n");
             goto cleanup;
         }
         if (!check_batching(window, &renderer)) {
             fprintf(stderr, "GLASE rectangle batching check failed.\n");
+            goto cleanup;
+        }
+        glase_destroy(&renderer);
+        if (renderer.fonts || renderer.font_count || !glase_init(&renderer, error, sizeof(error))) {
+            fprintf(stderr, "GLASE reinitialization check failed.\n");
             goto cleanup;
         }
         puts("GLASE frame, image, text, shape, clipping, and scroll input checks passed.");

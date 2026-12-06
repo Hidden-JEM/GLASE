@@ -435,6 +435,15 @@ static bool render(App *app, GLFWwindow *window, float delta, bool verify)
 
 static bool check_examples(App *app, GLFWwindow *window)
 {
+    Workbench invalid = app->model;
+    const int invalid_folders[] = {-1, WORKBENCH_FOLDER_COUNT};
+    for (int i = 0; i < 2; ++i) {
+        invalid.folder = invalid_folders[i];
+        if (workbench_folder_name(invalid.folder)[0] ||
+            workbench_entry(&invalid, 0) || workbench_count(&invalid))
+            return false;
+    }
+
     if (!render(app, window, 0, true) ||
         !click_element(app, CLAY_IDI("Folder", 1)) || app->model.folder != 1 ||
         !render(app, window, 0, true) ||

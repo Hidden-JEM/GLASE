@@ -3,10 +3,23 @@
  * Licensed under the MIT License. See LICENSE in the project root.
  */
 
+#ifndef NDEBUG
+#include <assert.h>
+#endif
+
 void glase_set_fonts(Glase_Renderer *renderer, const Glase_Font *fonts, int count)
 {
     renderer->fonts = fonts;
     renderer->font_count = fonts && count > 0 ? count : 0;
+#ifndef NDEBUG
+    for (int i = 0; i < renderer->font_count; ++i) {
+        const Glase_Font *font = &fonts[i];
+        if (!font->glyphs)
+            continue;
+        for (int j = 1; j < font->glyph_count; ++j)
+            assert(font->glyphs[j - 1].codepoint <= font->glyphs[j].codepoint);
+    }
+#endif
 }
 
 static const Glase_Font *glase_font(const Glase_Renderer *renderer, uint16_t id)
@@ -29,19 +42,20 @@ static uint32_t glase_next_codepoint(const unsigned char **cursor,
         return 0xfffd;
     int tails = first < 0xe0 ? 1 : (first < 0xf0 ? 2 : 3);
     uint32_t value = first & (0x7f >> (tails + 1));
-    if (end - *cursor < tails)
-        return 0xfffd;
     for (int i = 0; i < tails; ++i) {
-        unsigned int byte = (*cursor)[i];
+        if (*cursor == end)
+            return 0xfffd;
+        unsigned int byte = **cursor;
         if ((byte & 0xc0) != 0x80)
             return 0xfffd;
+        if (i == 0 && ((first == 0xe0 && byte < 0xa0) ||
+                       (first == 0xed && byte > 0x9f) ||
+                       (first == 0xf0 && byte < 0x90) ||
+                       (first == 0xf4 && byte > 0x8f)))
+            return 0xfffd;
+        ++*cursor;
         value = (value << 6) | (byte & 0x3f);
     }
-    if ((tails == 2 && value < 0x800) || (tails == 3 && value < 0x10000) ||
-        (value >= 0xd800 && value <= 0xdfff) || value > 0x10ffff)
-        return 0xfffd;
-
-    *cursor += tails;
     return value;
 }
 
@@ -70,6 +84,8 @@ Clay_Dimensions glase_measure_text(Clay_StringSlice text, Clay_TextElementConfig
                                  void *renderer)
 {
     Clay_Dimensions result = {0, 0};
+    if (!renderer)
+        return result;
     const Glase_Font *font = glase_font((const Glase_Renderer *)renderer, config->fontId);
     if (!font || !config->fontSize)
         return result;
@@ -85,8 +101,8 @@ Clay_Dimensions glase_measure_text(Clay_StringSlice text, Clay_TextElementConfig
         const Glase_Glyph *glyph = glase_text_glyph(font, glase_next_codepoint(&cursor, end));
         if (glyph)
             result.width += glyph->advance * scale;
-        if (cursor < end)
-            result.width += config->letterSpacing;
+        /* Clay subtracts one trailing spacing increment from the natural line width. */
+        result.width += config->letterSpacing;
     }
     return result;
 }

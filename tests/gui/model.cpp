@@ -47,11 +47,15 @@ const Folder folders[] = {
 
 const char *workbench_folder_name(int index)
 {
+    if (index < 0 || index >= WORKBENCH_FOLDER_COUNT)
+        return "";
     return folders[index].name;
 }
 
 const Workbench_Entry *workbench_entry(const Workbench *model, int visible_index)
 {
+    if (model->folder < 0 || model->folder >= WORKBENCH_FOLDER_COUNT)
+        return nullptr;
     const Folder &current = folders[model->folder];
     for (int i = 0; i < current.count; ++i) {
         const Workbench_Entry &entry = current.entries[i];
@@ -63,6 +67,8 @@ const Workbench_Entry *workbench_entry(const Workbench *model, int visible_index
 
 int workbench_count(const Workbench *model)
 {
+    if (model->folder < 0 || model->folder >= WORKBENCH_FOLDER_COUNT)
+        return 0;
     const Folder &current = folders[model->folder];
     int visible = 0;
     for (int i = 0; i < current.count; ++i)
