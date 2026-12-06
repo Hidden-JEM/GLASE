@@ -29,11 +29,16 @@ Rounded corners, borders, clipping commands, text, and images are future work.
 
 ## Build the GLFW demo
 
+[`examples/glfw_demo.c`](examples/glfw_demo.c) shows how to set up a GLFW
+window, load OpenGL, and render a Clay layout through GLASE. It also serves as
+the test harness. To integrate GLASE into your own application, use the headers
+and your own entry point.
+
 Install a C11 compiler, CMake 3.27 or newer, OpenGL development libraries and
 drivers, and GLFW 3.3 or newer with its CMake package. The GLFW package supplies
 both the headers and the library. Place Clay v0.14's `clay.h` and a GLAD 2
 single-header OpenGL 3.3 loader in separate include directories. The demo uses
-the GLAD header as `glad/gl.h` and defines its implementation in `main.c`.
+the GLAD header as `glad/gl.h` and defines its implementation in the demo source.
 
 A pinned set of headers for the demo is [Clay v0.14](https://github.com/nicbarker/clay/blob/v0.14/clay.h)
 and the [GLAD 2 header distributed with GLFW 3.4](https://github.com/glfw/glfw/blob/3.4/deps/glad/gl.h).
@@ -41,11 +46,11 @@ and the [GLAD 2 header distributed with GLFW 3.4](https://github.com/glfw/glfw/b
 ```sh
 cmake -S . -B build -DGLASE_CLAY_INCLUDE_DIR=/path/to/clay-include -DGLASE_GLAD_INCLUDE_DIR=/path/to/glad-include
 cmake --build build
-./build/gui
-./build/gui --check
+./build/glase_demo
+./build/glase_demo --check
 ```
 
-Use the path to `gui.exe` on Windows (usually `build/Debug/gui.exe` with a
+Use the path to `glase_demo.exe` on Windows (usually `build/Debug/glase_demo.exe` with a
 multi-config generator). The check opens a window and samples UI pixels on the
 first frame, after a resize, and with layout dimensions scaled independently of
 the framebuffer. It also checks that host scissoring still works after the UI

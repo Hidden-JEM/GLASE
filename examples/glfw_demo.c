@@ -2,6 +2,8 @@
  * Copyright (c) 2026 James E. Mick
  * Licensed under the MIT License. See LICENSE in the project root.
  */
+
+/* GLFW integration example. Run with --check to verify rendered pixels. */
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
