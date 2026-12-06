@@ -7,8 +7,10 @@ See the [GLFW example](examples/glfw_demo.c) for those pieces together.
 
 ## Add GLASE to your application
 
-- Put `glase.h` and `clay.h` on your include path. The translation unit that
-  compiles GLASE also needs GLAD's `glad/gl.h`.
+- Copy the full GLASE `include/` tree, preserving its directory layout, and put
+  that directory and Clay's `clay.h` on your include path. Include `glase.h`
+  from application code. The translation unit that compiles GLASE also needs
+  GLAD's `glad/gl.h`.
 - Define `GLASE_IMPLEMENTATION` in one translation unit before including
   `glase.h`. Define `CLAY_IMPLEMENTATION` in one translation unit if the host
   doesn't already provide Clay. These can be the same source file.
