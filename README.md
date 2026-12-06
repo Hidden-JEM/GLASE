@@ -23,9 +23,10 @@ the GLAD declarations without emitting the implementation again.
    framebuffer. The host chooses when to clear and present it.
 4. Call `glase_destroy` with the context current before destroying the context.
 
-This milestone supports solid rectangle fills, including alpha, in Clay command
-order. It uses a single color draw buffer with global blend factors and equations.
-Rounded corners, borders, clipping commands, text, and images are future work.
+GLASE draws solid rectangle fills, including alpha, and applies nested Clay
+scissor commands in order. It restores the host's scissor box and enable state
+after drawing. Use a single viewport and color draw buffer with global blend
+factors and equations. Rounded corners, borders, text, and images are future work.
 
 ## Build the GLFW demo
 
@@ -51,10 +52,11 @@ cmake --build build
 ```
 
 Use the path to `glase_demo.exe` on Windows (usually `build/Debug/glase_demo.exe` with a
-multi-config generator). The check opens a window and samples UI pixels on the
+multi-config generator). Scroll over the striped panel with the mouse wheel.
+The check opens a window and samples UI pixels on the
 first frame, after a resize, and with layout dimensions scaled independently of
-the framebuffer. It also checks that host scissoring still works after the UI
-draw.
+the framebuffer. It also checks nested clip intersections, host scissor
+restoration, and scroll input.
 
 The demo was verified with GLFW 3.3.6 on WSL and the pinned headers above.
 

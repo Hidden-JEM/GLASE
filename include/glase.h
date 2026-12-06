@@ -27,8 +27,8 @@ typedef struct Glase_Renderer {
 bool glase_init(Glase_Renderer *renderer, char *error, int error_capacity);
 void glase_destroy(Glase_Renderer *renderer);
 
-/* Draw solid Clay rectangles in order to the current draw framebuffer.
- * Other command types are skipped. Use one color draw buffer.
+/* Draw solid Clay rectangles and apply nested scissor commands in order.
+ * Other command types are skipped. Use one color draw buffer and viewport.
  * The viewport covers the supplied framebuffer size for this draw.
  */
 void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands,
@@ -44,6 +44,7 @@ void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands
 #define GLASE_IMPLEMENTATION_INCLUDED
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <glad/gl.h>
 
 static const char *glase_vertex_source =
@@ -160,6 +161,26 @@ void glase_destroy(Glase_Renderer *renderer)
     renderer->program = 0;
 }
 
+typedef struct Glase_Clip {
+    int left, top, right, bottom;
+} Glase_Clip;
+
+static int glase_clip_edge(double position, float layout_extent, int pixel_extent)
+{
+    double pixels = position / layout_extent * pixel_extent;
+    if (!(pixels > 0))
+        return 0;
+    if (pixels >= pixel_extent)
+        return pixel_extent;
+    return (int)(pixels + 0.5);
+}
+
+static void glase_apply_clip(const Glase_Clip *clip, int framebuffer_height)
+{
+    glScissor(clip->left, framebuffer_height - clip->bottom,
+              clip->right - clip->left, clip->bottom - clip->top);
+}
+
 void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands,
                 Clay_Dimensions layout_size, int framebuffer_width,
                 int framebuffer_height)
@@ -169,13 +190,40 @@ void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands
         !(layout_size.width > 0 && layout_size.height > 0))
         return;
 
+    /* Most UIs use shallow nesting. Reserve deeper stacks before touching GL. */
+    Glase_Clip local_clips[16];
+    Glase_Clip *clips = local_clips;
+    size_t depth = 0, max_depth = 0;
+    for (int i = 0; i < commands.length; ++i) {
+        Clay_RenderCommandType type = commands.internalArray[i].commandType;
+        if (type == CLAY_RENDER_COMMAND_TYPE_SCISSOR_START) {
+            ++depth;
+            if (depth > max_depth)
+                max_depth = depth;
+        } else if (type == CLAY_RENDER_COMMAND_TYPE_SCISSOR_END && depth) {
+            --depth;
+        }
+    }
+    if (max_depth >= sizeof(local_clips) / sizeof(local_clips[0])) {
+        if (max_depth >= SIZE_MAX / sizeof(*clips))
+            return;
+        clips = (Glase_Clip *)malloc((max_depth + 1) * sizeof(*clips));
+        if (!clips)
+            return;
+    }
+    depth = 0;
+    Glase_Clip full_clip = {0, 0, framebuffer_width, framebuffer_height};
+    clips[0] = full_clip;
+
     GLint program, vertex_array, viewport[4], polygon_mode[2];
+    GLint scissor_box[4];
     GLint src_rgb, dst_rgb, src_alpha, dst_alpha, equation_rgb, equation_alpha;
     GLboolean color_mask[4];
     glGetIntegerv(GL_CURRENT_PROGRAM, &program);
     glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vertex_array);
     glGetIntegerv(GL_VIEWPORT, viewport);
     glGetIntegerv(GL_POLYGON_MODE, polygon_mode);
+    glGetIntegerv(GL_SCISSOR_BOX, scissor_box);
     glGetBooleani_v(GL_COLOR_WRITEMASK, 0, color_mask);
     glGetIntegerv(GL_BLEND_SRC_RGB, &src_rgb);
     glGetIntegerv(GL_BLEND_DST_RGB, &dst_rgb);
@@ -212,10 +260,49 @@ void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands
 
     for (int i = 0; i < commands.length; ++i) {
         const Clay_RenderCommand *command = &commands.internalArray[i];
+        Clay_BoundingBox box = command->boundingBox;
+        if (command->commandType == CLAY_RENDER_COMMAND_TYPE_SCISSOR_START) {
+            Glase_Clip clip = clips[depth];
+            bool horizontal = command->renderData.clip.horizontal;
+            bool vertical = command->renderData.clip.vertical;
+            /* Clay's floating-root scissors carry bounds and omit axis flags. */
+            if (horizontal || !vertical) {
+                int left = glase_clip_edge(box.x, layout_size.width, framebuffer_width);
+                int right = glase_clip_edge((double)box.x + box.width,
+                                            layout_size.width, framebuffer_width);
+                if (left > clip.left)
+                    clip.left = left;
+                if (right < clip.right)
+                    clip.right = right;
+                if (clip.right < clip.left)
+                    clip.right = clip.left;
+            }
+            if (vertical || !horizontal) {
+                int top = glase_clip_edge(box.y, layout_size.height, framebuffer_height);
+                int bottom = glase_clip_edge((double)box.y + box.height,
+                                             layout_size.height, framebuffer_height);
+                if (top > clip.top)
+                    clip.top = top;
+                if (bottom < clip.bottom)
+                    clip.bottom = bottom;
+                if (clip.bottom < clip.top)
+                    clip.bottom = clip.top;
+            }
+            clips[++depth] = clip;
+            glEnable(GL_SCISSOR_TEST);
+            glase_apply_clip(&clip, framebuffer_height);
+            continue;
+        }
+        if (command->commandType == CLAY_RENDER_COMMAND_TYPE_SCISSOR_END) {
+            if (depth && --depth)
+                glase_apply_clip(&clips[depth], framebuffer_height);
+            else
+                glDisable(GL_SCISSOR_TEST);
+            continue;
+        }
         if (command->commandType != CLAY_RENDER_COMMAND_TYPE_RECTANGLE)
             continue;
 
-        Clay_BoundingBox box = command->boundingBox;
         Clay_Color color = command->renderData.rectangle.backgroundColor;
         if (!(box.width > 0 && box.height > 0 && color.a > 0))
             continue;
@@ -229,6 +316,8 @@ void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands
     glBindVertexArray((GLuint)vertex_array);
     glUseProgram((GLuint)program);
     glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+    glDisable(GL_SCISSOR_TEST);
+    glScissor(scissor_box[0], scissor_box[1], scissor_box[2], scissor_box[3]);
     glPolygonMode(GL_FRONT_AND_BACK, (GLenum)polygon_mode[0]);
     glColorMaski(0, color_mask[0], color_mask[1], color_mask[2], color_mask[3]);
     glBlendFuncSeparate((GLenum)src_rgb, (GLenum)dst_rgb,
@@ -240,5 +329,7 @@ void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands
         if (enabled[i])
             glEnable(tests[i]);
     }
+    if (clips != local_clips)
+        free(clips);
 }
 #endif /* GLASE_IMPLEMENTATION */
