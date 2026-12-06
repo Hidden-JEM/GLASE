@@ -33,6 +33,15 @@ typedef struct Glase_Font {
     int glyph_count;
 } Glase_Font;
 
+/* Set Clay's imageData to a pointer to one of these descriptors. The host
+ * owns the descriptor and its straight-alpha GL_TEXTURE_2D texture. UVs
+ * give the top-left and bottom-right of the image in that texture.
+ */
+typedef struct Glase_Image {
+    unsigned int texture;
+    float u0, v0, u1, v1;
+} Glase_Image;
+
 typedef struct Glase_Renderer {
     unsigned int program;
     unsigned int vertex_array;
@@ -41,9 +50,9 @@ typedef struct Glase_Renderer {
     int color_location;
     int radii_location;
     int border_widths_location;
-    int text_pass_location;
-    int text_uv_location;
-    int text_atlas_location;
+    int texture_mode_location;
+    int texture_uv_location;
+    int texture_sampler_location;
     const Glase_Font *fonts;
     int font_count;
 } Glase_Renderer;
@@ -63,7 +72,7 @@ void glase_set_fonts(Glase_Renderer *renderer, const Glase_Font *fonts, int coun
 Clay_Dimensions glase_measure_text(Clay_StringSlice text, Clay_TextElementConfig *config,
                                  void *renderer);
 
-/* Draw Clay fills, borders and text with nested scissor commands in order.
+/* Draw Clay fills, borders, text and images with nested scissor commands in order.
  * Other command types are skipped. Use one color draw buffer and viewport.
  * The viewport covers the supplied framebuffer size for this draw.
  */
@@ -82,6 +91,12 @@ void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands
 #include <stdio.h>
 #include <stdlib.h>
 #include <glad/gl.h>
+
+enum {
+    GLASE_TEXTURE_NONE,
+    GLASE_TEXTURE_GLYPH,
+    GLASE_TEXTURE_IMAGE
+};
 
 static const char *glase_vertex_source =
     "#version 330 core\n"
@@ -104,9 +119,9 @@ static const char *glase_fragment_source =
     "uniform vec4 color;\n"
     "uniform vec4 radii;\n"
     "uniform vec4 border_widths;\n"
-    "uniform bool text_pass;\n"
-    "uniform vec4 text_uv;\n"
-    "uniform sampler2D text_atlas;\n"
+    "uniform int texture_mode;\n"
+    "uniform vec4 texture_uv;\n"
+    "uniform sampler2D source_texture;\n"
     "out vec4 fragment_color;\n"
     /* Each corner is a quarter ellipse, measured inward from its box corner. */
     "bool inside_corner(vec2 point, vec2 radius) {\n"
@@ -123,9 +138,9 @@ static const char *glase_fragment_source =
     "}\n"
     "void main() {\n"
     "    vec2 size = rectangle.zw;\n"
-    "    if (text_pass) {\n"
-    "        vec2 uv = mix(text_uv.xy, text_uv.zw, local_position / size);\n"
-    "        fragment_color = vec4(color.rgb, color.a * texture(text_atlas, uv).r);\n"
+    "    if (texture_mode == 1) {\n"
+    "        vec2 uv = mix(texture_uv.xy, texture_uv.zw, local_position / size);\n"
+    "        fragment_color = vec4(color.rgb, color.a * texture(source_texture, uv).r);\n"
     "        return;\n"
     "    }\n"
     "    if (!inside_shape(local_position, size, radii, radii)) discard;\n"
@@ -141,6 +156,10 @@ static const char *glase_fragment_source =
     "            inside_shape(point, inner_size, rx, ry)) discard;\n"
     "    }\n"
     "    fragment_color = color;\n"
+    "    if (texture_mode == 2) {\n"
+    "        vec2 uv = mix(texture_uv.xy, texture_uv.zw, local_position / size);\n"
+    "        fragment_color *= texture(source_texture, uv);\n"
+    "    }\n"
     "}\n";
 
 static bool glase_error(char *error, int capacity, const char *message)
@@ -228,9 +247,9 @@ bool glase_init(Glase_Renderer *renderer, char *error, int error_capacity)
     renderer->color_location = glGetUniformLocation(program, "color");
     renderer->radii_location = glGetUniformLocation(program, "radii");
     renderer->border_widths_location = glGetUniformLocation(program, "border_widths");
-    renderer->text_pass_location = glGetUniformLocation(program, "text_pass");
-    renderer->text_uv_location = glGetUniformLocation(program, "text_uv");
-    renderer->text_atlas_location = glGetUniformLocation(program, "text_atlas");
+    renderer->texture_mode_location = glGetUniformLocation(program, "texture_mode");
+    renderer->texture_uv_location = glGetUniformLocation(program, "texture_uv");
+    renderer->texture_sampler_location = glGetUniformLocation(program, "source_texture");
     return true;
 }
 
@@ -366,7 +385,7 @@ static float glase_radius_scale(float extent, float radii_sum, float current)
 
 static void glase_draw_shape(const Glase_Renderer *renderer, Clay_BoundingBox box,
                              Clay_Color color, Clay_CornerRadius radii,
-                             Clay_BorderWidth widths)
+                             Clay_BorderWidth widths, int texture_mode)
 {
     if (!(box.width > 0 && box.height > 0 && color.a > 0))
         return;
@@ -387,7 +406,7 @@ static void glase_draw_shape(const Glase_Renderer *renderer, Clay_BoundingBox bo
     glUniform4f(renderer->radii_location, tl * scale, tr * scale, bl * scale, br * scale);
     glUniform4f(renderer->border_widths_location, widths.left, widths.right,
                 widths.top, widths.bottom);
-    glUniform1i(renderer->text_pass_location, GL_FALSE);
+    glUniform1i(renderer->texture_mode_location, texture_mode);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
@@ -404,7 +423,7 @@ static void glase_draw_text(const Glase_Renderer *renderer, Clay_BoundingBox box
     const unsigned char *end = cursor + text.stringContents.length;
     float pen = box.x;
     glBindTexture(GL_TEXTURE_2D, font->texture);
-    glUniform1i(renderer->text_pass_location, GL_TRUE);
+    glUniform1i(renderer->texture_mode_location, GLASE_TEXTURE_GLYPH);
     glUniform4f(renderer->color_location, text.textColor.r / 255.0f,
                 text.textColor.g / 255.0f, text.textColor.b / 255.0f,
                 text.textColor.a / 255.0f);
@@ -415,7 +434,7 @@ static void glase_draw_text(const Glase_Renderer *renderer, Clay_BoundingBox box
                 glUniform4f(renderer->rectangle_location, pen + glyph->offset_x * scale,
                             box.y + glyph->offset_y * scale, glyph->width * scale,
                             glyph->height * scale);
-                glUniform4f(renderer->text_uv_location, glyph->u0, glyph->v0,
+                glUniform4f(renderer->texture_uv_location, glyph->u0, glyph->v0,
                             glyph->u1, glyph->v1);
                 glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
             }
@@ -423,6 +442,27 @@ static void glase_draw_text(const Glase_Renderer *renderer, Clay_BoundingBox box
         }
         pen += text.letterSpacing;
     }
+}
+
+static void glase_draw_image(const Glase_Renderer *renderer, Clay_BoundingBox box,
+                             Clay_ImageRenderData image)
+{
+    const Glase_Image *source = (const Glase_Image *)image.imageData;
+    if (!source || !source->texture)
+        return;
+
+    Clay_Color tint = image.backgroundColor;
+    if (tint.r == 0 && tint.g == 0 && tint.b == 0 && tint.a == 0) {
+        Clay_Color untinted = {255, 255, 255, 255};
+        tint = untinted;
+    }
+
+    Clay_BorderWidth no_border = {0, 0, 0, 0, 0};
+    glBindTexture(GL_TEXTURE_2D, source->texture);
+    glUniform4f(renderer->texture_uv_location, source->u0, source->v0,
+                source->u1, source->v1);
+    glase_draw_shape(renderer, box, tint, image.cornerRadius, no_border,
+                     GLASE_TEXTURE_IMAGE);
 }
 
 void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands,
@@ -438,6 +478,7 @@ void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands
     Glase_Clip local_clips[16];
     Glase_Clip *clips = local_clips;
     size_t depth = 0, max_depth = 0;
+    bool uses_textures = false;
     for (int i = 0; i < commands.length; ++i) {
         Clay_RenderCommandType type = commands.internalArray[i].commandType;
         if (type == CLAY_RENDER_COMMAND_TYPE_SCISSOR_START) {
@@ -446,6 +487,9 @@ void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands
                 max_depth = depth;
         } else if (type == CLAY_RENDER_COMMAND_TYPE_SCISSOR_END && depth) {
             --depth;
+        } else if (type == CLAY_RENDER_COMMAND_TYPE_IMAGE ||
+                   (type == CLAY_RENDER_COMMAND_TYPE_TEXT && renderer->font_count)) {
+            uses_textures = true;
         }
     }
     if (max_depth >= sizeof(local_clips) / sizeof(local_clips[0])) {
@@ -502,13 +546,13 @@ void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands
     glBindVertexArray(renderer->vertex_array);
     glUniform2f(renderer->layout_size_location, layout_size.width, layout_size.height);
     GLint active_texture = GL_TEXTURE0, texture = 0, sampler = 0;
-    if (renderer->font_count) {
+    if (uses_textures) {
         glGetIntegerv(GL_ACTIVE_TEXTURE, &active_texture);
         glActiveTexture(GL_TEXTURE0);
         glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
         glGetIntegerv(GL_SAMPLER_BINDING, &sampler);
         glBindSampler(0, 0);
-        glUniform1i(renderer->text_atlas_location, 0);
+        glUniform1i(renderer->texture_sampler_location, 0);
     }
 
     for (int i = 0; i < commands.length; ++i) {
@@ -557,18 +601,21 @@ void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands
             Clay_RectangleRenderData rectangle = command->renderData.rectangle;
             Clay_BorderWidth no_border = {0, 0, 0, 0, 0};
             glase_draw_shape(renderer, box, rectangle.backgroundColor,
-                             rectangle.cornerRadius, no_border);
+                             rectangle.cornerRadius, no_border, GLASE_TEXTURE_NONE);
         } else if (command->commandType == CLAY_RENDER_COMMAND_TYPE_BORDER) {
             Clay_BorderRenderData border = command->renderData.border;
             if (border.width.left || border.width.right ||
                 border.width.top || border.width.bottom)
-                glase_draw_shape(renderer, box, border.color, border.cornerRadius, border.width);
+                glase_draw_shape(renderer, box, border.color, border.cornerRadius, border.width,
+                                 GLASE_TEXTURE_NONE);
         } else if (command->commandType == CLAY_RENDER_COMMAND_TYPE_TEXT) {
             glase_draw_text(renderer, box, command->renderData.text);
+        } else if (command->commandType == CLAY_RENDER_COMMAND_TYPE_IMAGE) {
+            glase_draw_image(renderer, box, command->renderData.image);
         }
     }
 
-    if (renderer->font_count) {
+    if (uses_textures) {
         glBindTexture(GL_TEXTURE_2D, (GLuint)texture);
         glBindSampler(0, (GLuint)sampler);
         glActiveTexture((GLenum)active_texture);
