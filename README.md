@@ -26,8 +26,7 @@ the GLAD declarations without emitting the implementation again.
 GLASE draws rectangle fills and borders with per-corner radii, per-side border
 widths, and alpha. It applies nested Clay scissor commands in order and restores
 the host's scissor box and enable state after drawing. Use a single viewport
-and color draw buffer with global blend factors and equations. Images are future
-work.
+and color draw buffer with global blend factors and equations.
 
 ## Language and graphics compatibility
 
@@ -67,6 +66,29 @@ kerning, bidirectional layout, and atlas generation are outside this text path.
 The demo builds a small bitmap atlas. Hosts can generate a larger atlas with a
 tool such as FreeType without adding a font library dependency to GLASE.
 
+## Draw images
+
+Pass a pointer to a `Glase_Image` as Clay's `.image.imageData`. The host owns
+the descriptor and its OpenGL `GL_TEXTURE_2D` texture. Keep both valid until the
+frame's commands have been drawn. Use an RGBA texture with straight alpha and
+set its sampling parameters in the host.
+
+```c
+Glase_Image icon = {
+    .texture = icon_texture,
+    .u0 = 0.0f, .v0 = 1.0f, .u1 = 1.0f, .v1 = 0.0f
+};
+CLAY({
+    .layout.sizing = {CLAY_SIZING_FIXED(48), CLAY_SIZING_FIXED(48)},
+    .image.imageData = &icon
+}) {}
+```
+
+This maps the full texture with its top edge at `v = 1`. Swap the V coordinates
+if the first uploaded row is the top of the image, as in the GLFW demo. UVs
+can also select a subregion. An all-zero Clay background color leaves the
+image untinted. Other colors tint the image and multiply its alpha.
+
 ## Build the GLFW demo
 
 [`examples/glfw_demo.c`](examples/glfw_demo.c) shows how to set up a GLFW
@@ -95,9 +117,9 @@ multi-config generator). Run without `--check` to keep the demo open and see the
 GLASE TEXT title. Scroll over the striped panel with the mouse wheel.
 The check opens a window briefly and samples UI pixels on the
 first frame, after a resize, and with layout dimensions scaled independently of
-the framebuffer. It checks text measurement, wrapping, alpha and clipping,
-rounded corners, border widths, nested clip intersections, host scissor
-restoration, and scroll input.
+the framebuffer. It checks image orientation, blending and clipping, text
+measurement and wrapping, rounded corners, border widths, nested clip
+intersections, host scissor restoration, and scroll input.
 
 The demo was verified with GLFW 3.3.6 on WSL and the pinned headers above.
 

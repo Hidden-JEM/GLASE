@@ -25,6 +25,25 @@
 
 static bool clay_failed;
 static Clay_Vector2 scroll_delta;
+static Glase_Image demo_image;
+
+static Glase_Image create_demo_image(void)
+{
+    /* Upload the top row first, matching the descriptor's v0 = 0. */
+    const unsigned char pixels[] = {
+        255, 0, 0, 255,  0, 255, 0, 255,
+        0, 0, 255, 255,  255, 255, 255, 128
+    };
+    GLuint texture = 0;
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 2, 2, 0, GL_RGBA,
+                 GL_UNSIGNED_BYTE, pixels);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return (Glase_Image){texture, 0, 0, 1, 1};
+}
 
 static void scroll_window(GLFWwindow *window, double x, double y)
 {
@@ -76,9 +95,18 @@ static Clay_RenderCommandArray layout_ui(Clay_Dimensions size)
             }
         }) {
             CLAY({
-                .layout.sizing = { CLAY_SIZING_PERCENT(0.30f), CLAY_SIZING_GROW(0) },
+                .layout = {
+                    .sizing = { CLAY_SIZING_PERCENT(0.30f), CLAY_SIZING_GROW(0) },
+                    .padding = CLAY_PADDING_ALL(12)
+                },
                 .backgroundColor = { 42, 126, 112, 255 }
-            }) {}
+            }) {
+                CLAY({
+                    .layout.sizing = { CLAY_SIZING_FIXED(56), CLAY_SIZING_FIXED(56) },
+                    .cornerRadius = CLAY_CORNER_RADIUS(8),
+                    .image = { .imageData = &demo_image }
+                }) {}
+            }
             CLAY({
                 .id = CLAY_ID("ScrollablePanel"),
                 .layout = {
@@ -242,6 +270,49 @@ static bool check_wrapping(void)
     return !clay_failed && lines == 2;
 }
 
+static bool check_image(const Glase_Renderer *renderer, int width, int height)
+{
+    Clay_RenderCommand commands[] = {
+        { .commandType = CLAY_RENDER_COMMAND_TYPE_SCISSOR_START,
+          .boundingBox = {0, 0, 65, 100}, .renderData.clip = {true, false} },
+        { .commandType = CLAY_RENDER_COMMAND_TYPE_IMAGE,
+          .boundingBox = {20, 20, 60, 60},
+          .renderData.image = {
+              .imageData = &demo_image, .cornerRadius = {.topLeft = 10}
+          } },
+        { .commandType = CLAY_RENDER_COMMAND_TYPE_RECTANGLE,
+          .boundingBox = {54, 26, 4, 8},
+          .renderData.rectangle.backgroundColor = {255, 255, 0, 255} },
+        { .commandType = CLAY_RENDER_COMMAND_TYPE_SCISSOR_END },
+        { .commandType = CLAY_RENDER_COMMAND_TYPE_IMAGE,
+          .boundingBox = {80, 20, 20, 20},
+          .renderData.image = {
+              .imageData = &demo_image, .backgroundColor = {128, 255, 255, 128}
+          } }
+    };
+    int count = (int)(sizeof(commands) / sizeof(commands[0]));
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    Glase_Renderer image_only = *renderer;
+    glase_set_fonts(&image_only, NULL, 0);
+    glActiveTexture(GL_TEXTURE1);
+    glase_draw(&image_only, (Clay_RenderCommandArray){count, count, commands},
+               (Clay_Dimensions){100, 100}, width, height);
+    GLint active, unit_zero_texture;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &unit_zero_texture);
+    return active == GL_TEXTURE1 && unit_zero_texture == 0 &&
+           matches_layout_pixel(21, 21, width, height, 0, 0, 0) &&
+           matches_layout_pixel(30, 30, width, height, 255, 0, 0) &&
+           matches_layout_pixel(60, 30, width, height, 0, 255, 0) &&
+           matches_layout_pixel(30, 60, width, height, 0, 0, 255) &&
+           matches_layout_pixel(60, 60, width, height, 128, 128, 128) &&
+           matches_layout_pixel(70, 60, width, height, 0, 0, 0) &&
+           matches_layout_pixel(56, 30, width, height, 255, 255, 0) &&
+           matches_layout_pixel(85, 25, width, height, 64, 0, 0);
+}
+
 static bool check_demo_label(Clay_RenderCommandArray commands, Clay_Dimensions size,
                              int framebuffer_width, int framebuffer_height)
 {
@@ -288,7 +359,8 @@ static bool draw_frame(GLFWwindow *window, Glase_Renderer *renderer,
     glDisable(GL_SCISSOR_TEST);
     if (check && (!check_nested_clips(renderer, framebuffer_width, framebuffer_height) ||
                   !check_shapes(renderer, framebuffer_width, framebuffer_height) ||
-                  !check_text(renderer, framebuffer_width, framebuffer_height))) {
+                  !check_text(renderer, framebuffer_width, framebuffer_height) ||
+                  !check_image(renderer, framebuffer_width, framebuffer_height))) {
         fprintf(stderr, "GLASE pixel fixture failed at %dx%d.\n", width, height);
         return false;
     }
@@ -384,8 +456,9 @@ int main(int argc, char **argv)
                     (Clay_Dimensions){ 960, 540 },
                     (Clay_ErrorHandler){ .errorHandlerFunction = report_clay_error });
     demo_font = demo_create_font(demo_glyphs);
-    if (!demo_font.texture || glGetError() != GL_NO_ERROR) {
-        fprintf(stderr, "Could not create the demo font atlas.\n");
+    demo_image = create_demo_image();
+    if (!demo_font.texture || !demo_image.texture || glGetError() != GL_NO_ERROR) {
+        fprintf(stderr, "Could not create the demo textures.\n");
         goto cleanup;
     }
     glase_set_fonts(&renderer, &demo_font, 1);
@@ -429,7 +502,7 @@ int main(int argc, char **argv)
             fprintf(stderr, "GLASE text wrapping check failed.\n");
             goto cleanup;
         }
-        puts("GLASE frame, text, shape, nested clipping, and scroll input checks passed.");
+        puts("GLASE frame, image, text, shape, clipping, and scroll input checks passed.");
     } else {
         double previous_frame = glfwGetTime();
         while (!glfwWindowShouldClose(window)) {
@@ -448,6 +521,8 @@ cleanup:
     glase_destroy(&renderer);
     if (demo_font.texture)
         glDeleteTextures(1, &demo_font.texture);
+    if (demo_image.texture)
+        glDeleteTextures(1, &demo_image.texture);
     glfwDestroyWindow(window);
     glfwTerminate();
     return result;
