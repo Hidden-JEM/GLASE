@@ -3,15 +3,17 @@
  * Licensed under the MIT License. See LICENSE in the project root.
  */
 
-enum {
-    GLASE_TEXTURE_NONE,
-    GLASE_TEXTURE_GLYPH,
-    GLASE_TEXTURE_IMAGE
-};
+/* Values of the texture_mode uniform. These are macros, not an enum, so the
+ * shader source below is generated from the same definitions.
+ */
+#define GLASE_TEXTURE_NONE 0
+#define GLASE_TEXTURE_GLYPH 1
+#define GLASE_TEXTURE_IMAGE 2
 
 #define GLASE_RECTANGLE_BATCH_SIZE 64
 #define GLASE_STRINGIFY_VALUE(value) #value
 #define GLASE_STRINGIFY(value) GLASE_STRINGIFY_VALUE(value)
+#define GLASE_GLSL_DEFINE(name) "#define " #name " " GLASE_STRINGIFY(name) "\n"
 
 static const char *glase_vertex_source =
     "#version 330 core\n"
@@ -36,11 +38,10 @@ static const char *glase_vertex_source =
     "    gl_Position = vec4(clip, 0, 1);\n"
     "}\n";
 
-#undef GLASE_STRINGIFY
-#undef GLASE_STRINGIFY_VALUE
-
 static const char *glase_fragment_source =
     "#version 330 core\n"
+    GLASE_GLSL_DEFINE(GLASE_TEXTURE_GLYPH)
+    GLASE_GLSL_DEFINE(GLASE_TEXTURE_IMAGE)
     "in vec2 local_position;\n"
     "flat in vec4 batch_color;\n"
     "uniform vec4 rectangle;\n"
@@ -71,7 +72,7 @@ static const char *glase_fragment_source =
     "        return;\n"
     "    }\n"
     "    vec2 size = rectangle.zw;\n"
-    "    if (texture_mode == 1) {\n"
+    "    if (texture_mode == GLASE_TEXTURE_GLYPH) {\n"
     "        vec2 uv = mix(texture_uv.xy, texture_uv.zw, local_position / size);\n"
     "        fragment_color = vec4(color.rgb, color.a * texture(source_texture, uv).r);\n"
     "        return;\n"
@@ -89,11 +90,15 @@ static const char *glase_fragment_source =
     "            inside_shape(point, inner_size, rx, ry)) discard;\n"
     "    }\n"
     "    fragment_color = color;\n"
-    "    if (texture_mode == 2) {\n"
+    "    if (texture_mode == GLASE_TEXTURE_IMAGE) {\n"
     "        vec2 uv = mix(texture_uv.xy, texture_uv.zw, local_position / size);\n"
     "        fragment_color *= texture(source_texture, uv);\n"
     "    }\n"
     "}\n";
+
+#undef GLASE_GLSL_DEFINE
+#undef GLASE_STRINGIFY
+#undef GLASE_STRINGIFY_VALUE
 
 static bool glase_error(char *error, int capacity, const char *message)
 {
