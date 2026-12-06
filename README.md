@@ -26,8 +26,26 @@ the GLAD declarations without emitting the implementation again.
 GLASE draws rectangle fills and borders with per-corner radii, per-side border
 widths, and alpha. It applies nested Clay scissor commands in order and restores
 the host's scissor box and enable state after drawing. Use a single viewport
-and color draw buffer with global blend factors and equations. Text and images
-are future work.
+and color draw buffer with global blend factors and equations. Images are future
+work.
+
+## Draw text
+
+Supply a `Glase_Font` table indexed by Clay's `fontId`. Each font describes a
+host-owned OpenGL coverage atlas, its nominal size and natural line height,
+and glyphs sorted by Unicode code point. Glyph geometry, advance, and offsets
+use the nominal font units. Glyph UVs identify the top-left and bottom-right
+positions in the atlas, and the shader reads coverage from the red channel.
+Keep the atlas and glyph table valid during layout and drawing.
+
+Register the table with `glase_set_fonts` and use
+`Clay_SetMeasureTextFunction(glase_measure_text, &renderer)`. Measurement and
+drawing use the same advances, font size, and letter spacing. The renderer
+draws Clay's wrapped lines in order with the active clip. It supports UTF-8
+code-point lookup and uses U+FFFD for missing glyphs when supplied. Shaping,
+kerning, bidirectional layout, and atlas generation are outside this text path.
+The demo builds a small bitmap atlas. Hosts can generate a larger atlas with a
+tool such as FreeType without adding a font library dependency to GLASE.
 
 ## Build the GLFW demo
 
@@ -56,8 +74,9 @@ Use the path to `glase_demo.exe` on Windows (usually `build/Debug/glase_demo.exe
 multi-config generator). Scroll over the striped panel with the mouse wheel.
 The check opens a window and samples UI pixels on the
 first frame, after a resize, and with layout dimensions scaled independently of
-the framebuffer. It checks rounded corners, border widths, nested clip
-intersections, host scissor restoration, and scroll input.
+the framebuffer. It checks text measurement, wrapping, alpha and clipping,
+rounded corners, border widths, nested clip intersections, host scissor
+restoration, and scroll input.
 
 The demo was verified with GLFW 3.3.6 on WSL and the pinned headers above.
 
