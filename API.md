@@ -109,6 +109,7 @@ and scrolling, feed events to Clay before layout as in the GLFW example.
 | --- | --- |
 | `glase_init(renderer, error, error_capacity)` | Initializes a zero-initialized renderer. The renderer owns its GL program and vertex array. A failure returns `false`. Pass `NULL, 0` to omit diagnostics. |
 | `glase_draw(renderer, commands, layout_size, framebuffer_width, framebuffer_height)` | Draws Clay commands in order to the bound draw framebuffer. The call borrows the commands and finishes submitting them before returning. Empty commands and nonpositive dimensions are skipped. |
+| `glase_use_system_font(renderer, error, error_capacity)` | With system font support enabled, selects the installed UI face as font ID 0, registers Clay's measurement callback, and resets its measurement cache. Requires initialized GLASE and a current Clay context. Returns `false` on failure and leaves the previous font registration in place. |
 | `glase_set_fonts(renderer, fonts, count)` | Registers a borrowed array indexed by Clay's `fontId`. Pass `NULL, 0` to clear it. |
 | `glase_measure_text(text, config, renderer)` | Accepts a Clay string slice and font settings and returns the text dimensions in layout units. Pass the renderer as the callback's user data. Measurement does not issue OpenGL calls. |
 | `glase_destroy(renderer)` | Releases GLASE's GL objects and clears the borrowed font registration. The host releases its own textures and Clay arena. |
@@ -117,7 +118,40 @@ Treat `Glase_Renderer` fields as implementation details. Keep an initialized
 instance at a stable address while Clay holds it as callback user data. Use
 and destroy the renderer with its owning OpenGL context current.
 
-## Text and font atlases
+## Text with the system font
+
+Define `GLASE_ENABLE_SYSTEM_FONTS` before including `glase.h` in the
+implementation file and any caller of `glase_use_system_font`. After
+`glase_init` and `Clay_Initialize`, call the helper once with the renderer's
+OpenGL context current. Then use the default Clay font ID:
+
+```c
+if (!glase_use_system_font(&ui.renderer, error, sizeof error)) {
+    fprintf(stderr, "GLASE font setup: %s\n", error);
+    return false;
+}
+
+/* Inside a Clay layout. */
+CLAY_TEXT(CLAY_STRING("Welcome"), CLAY_TEXT_CONFIG({
+    .fontSize = 18,
+    .textColor = {240, 244, 248, 255}
+}));
+```
+
+The helper uses the Windows UI face through GDI or the Linux `sans-serif`
+match through Fontconfig and FreeType. Windows builds link `User32` and
+`Gdi32`. Linux and WSL builds use the distro's Fontconfig and FreeType
+development packages. The helper rasterizes installed fonts in memory and
+reuses the atlas until `glase_destroy`. It covers printable ASCII and
+Latin-1, with a replacement glyph for other code points. Keep the initialized
+renderer at a stable address and stop laying out text with its callback
+before destroying it.
+
+Enable `GLASE_BUILD_SYSTEM_FONT_DEMO` in CMake and run
+`glase_system_font_demo` to try this path without a font file argument.
+Its source is [the system font example](examples/system_font_demo.c).
+
+## Text with a custom atlas
 
 Register the font table before laying out any text:
 
@@ -141,6 +175,9 @@ Clay_SetMeasureTextFunction(glase_measure_text, &ui.renderer);
 
 Keep the font table, glyph arrays, and textures valid through layout and
 draw. The host builds or loads the atlas and sets its sampling parameters.
+If you swap font tables after laying out text, call
+`Clay_ResetMeasureTextCache()` on the affected Clay context before the next
+layout. The custom atlas path also works with system font support disabled.
 See the [demo bitmap atlas](examples/demo_font.h) for a small working example.
 
 ## Images

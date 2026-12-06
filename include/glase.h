@@ -58,6 +58,7 @@ typedef struct Glase_Renderer {
     int batch_colors_location;
     const Glase_Font *fonts;
     int font_count;
+    Glase_Font *system_font;
 } Glase_Renderer;
 
 /* Use a zero-initialized renderer and a current OpenGL 3.3 core context
@@ -74,6 +75,13 @@ void glase_destroy(Glase_Renderer *renderer);
 void glase_set_fonts(Glase_Renderer *renderer, const Glase_Font *fonts, int count);
 Clay_Dimensions glase_measure_text(Clay_StringSlice text, Clay_TextElementConfig *config,
                                  void *renderer);
+
+#ifdef GLASE_ENABLE_SYSTEM_FONTS
+/* Select the OS font as fontId 0 and register measurement on the current
+ * Clay context. Requires initialized Clay and the renderer's GL context.
+ */
+bool glase_use_system_font(Glase_Renderer *renderer, char *error, int error_capacity);
+#endif
 
 /* Draw Clay fills, borders, text and images with nested scissor commands in order.
  * Other command types are skipped. Use one color draw buffer and viewport.
@@ -93,6 +101,17 @@ void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands
 
 #include <stdio.h>
 #include <stdlib.h>
+#if defined(GLASE_ENABLE_SYSTEM_FONTS)
+#if defined(_WIN32)
+#include <windows.h>
+#elif defined(__linux__)
+#include <fontconfig/fontconfig.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#else
+#error "GLASE system fonts support Windows and Linux."
+#endif
+#endif
 #include <glad/gl.h>
 
 enum {
@@ -289,6 +308,11 @@ bool glase_init(Glase_Renderer *renderer, char *error, int error_capacity)
 
 void glase_destroy(Glase_Renderer *renderer)
 {
+    if (renderer->system_font) {
+        glDeleteTextures(1, &renderer->system_font->texture);
+        free(renderer->system_font);
+        renderer->system_font = NULL;
+    }
     if (renderer->vertex_array)
         glDeleteVertexArrays(1, &renderer->vertex_array);
     if (renderer->program)
@@ -303,6 +327,314 @@ void glase_set_fonts(Glase_Renderer *renderer, const Glase_Font *fonts, int coun
     renderer->fonts = fonts;
     renderer->font_count = fonts && count > 0 ? count : 0;
 }
+
+#ifdef GLASE_ENABLE_SYSTEM_FONTS
+enum {
+    GLASE_SYSTEM_FONT_SIZE = 32,
+    GLASE_SYSTEM_GLYPH_COUNT = 192,
+    GLASE_SYSTEM_CELL = 64,
+    GLASE_SYSTEM_COLUMNS = 16,
+    GLASE_SYSTEM_ATLAS_WIDTH = GLASE_SYSTEM_CELL * GLASE_SYSTEM_COLUMNS,
+    GLASE_SYSTEM_ATLAS_HEIGHT = GLASE_SYSTEM_CELL * 12
+};
+
+typedef struct Glase_System_Font {
+    Glase_Font font;
+    Glase_Glyph glyphs[GLASE_SYSTEM_GLYPH_COUNT];
+} Glase_System_Font;
+
+#ifdef _WIN32
+typedef struct Glase_System_Source {
+    HDC dc;
+    HFONT font;
+    HGDIOBJ previous;
+    float ascent, line_height;
+} Glase_System_Source;
+
+static bool glase_open_system_source(Glase_System_Source *source)
+{
+    NONCLIENTMETRICSW settings;
+    settings.cbSize = sizeof(settings);
+    if (!SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, settings.cbSize, &settings, 0))
+        return false;
+    settings.lfMessageFont.lfHeight = -GLASE_SYSTEM_FONT_SIZE;
+    settings.lfMessageFont.lfWidth = 0;
+    settings.lfMessageFont.lfWeight = FW_NORMAL;
+    settings.lfMessageFont.lfItalic = FALSE;
+    settings.lfMessageFont.lfUnderline = FALSE;
+    settings.lfMessageFont.lfStrikeOut = FALSE;
+
+    HDC dc = CreateCompatibleDC(NULL);
+    if (!dc)
+        return false;
+    HFONT font = CreateFontIndirectW(&settings.lfMessageFont);
+    if (!font) {
+        DeleteDC(dc);
+        return false;
+    }
+    HGDIOBJ previous = SelectObject(dc, font);
+    TEXTMETRICW metrics;
+    if (!previous || previous == HGDI_ERROR || !GetTextMetricsW(dc, &metrics)) {
+        DeleteDC(dc);
+        DeleteObject(font);
+        return false;
+    }
+
+    source->dc = dc;
+    source->font = font;
+    source->previous = previous;
+    source->ascent = (float)metrics.tmAscent;
+    source->line_height = (float)(metrics.tmHeight + metrics.tmExternalLeading);
+    return true;
+}
+
+static void glase_close_system_source(Glase_System_Source *source)
+{
+    SelectObject(source->dc, source->previous);
+    DeleteObject(source->font);
+    DeleteDC(source->dc);
+}
+
+static bool glase_system_glyph(Glase_System_Source *source, Glase_Glyph *glyph,
+                              unsigned char *pixels, int stride)
+{
+    WCHAR character = (WCHAR)glyph->codepoint;
+    WORD index = 0xffff;
+    if (GetGlyphIndicesW(source->dc, &character, 1, &index,
+                         GGI_MARK_NONEXISTING_GLYPHS) == GDI_ERROR || index == 0xffff)
+        return false;
+
+    MAT2 transform = {{0, 1}, {0, 0}, {0, 0}, {0, 1}};
+    GLYPHMETRICS metrics;
+    unsigned char bitmap[GLASE_SYSTEM_CELL * GLASE_SYSTEM_CELL];
+    DWORD bytes = GetGlyphOutlineW(source->dc, index, GGO_GRAY8_BITMAP | GGO_GLYPH_INDEX,
+                                   &metrics, sizeof(bitmap), bitmap, &transform);
+    if (bytes == GDI_ERROR || metrics.gmBlackBoxX > GLASE_SYSTEM_CELL - 2 ||
+        metrics.gmBlackBoxY > GLASE_SYSTEM_CELL - 2)
+        return false;
+
+    glyph->advance = (float)metrics.gmCellIncX;
+    glyph->offset_x = (float)metrics.gmptGlyphOrigin.x;
+    glyph->offset_y = source->ascent - (float)metrics.gmptGlyphOrigin.y;
+    glyph->width = (float)metrics.gmBlackBoxX;
+    glyph->height = (float)metrics.gmBlackBoxY;
+    unsigned int row_bytes = (metrics.gmBlackBoxX + 3u) & ~3u;
+    if (bytes && bytes < row_bytes * metrics.gmBlackBoxY)
+        return false;
+    for (unsigned int y = 0; bytes && y < metrics.gmBlackBoxY; ++y)
+        for (unsigned int x = 0; x < metrics.gmBlackBoxX; ++x)
+            pixels[y * stride + x] = (unsigned char)(bitmap[y * row_bytes + x] * 255u / 64u);
+    return true;
+}
+#else
+typedef struct Glase_System_Source {
+    FcPattern *match;
+    FT_Library library;
+    FT_Face face;
+    float ascent, line_height;
+} Glase_System_Source;
+
+static bool glase_open_system_source(Glase_System_Source *source)
+{
+    FcConfig *config = FcInitLoadConfigAndFonts();
+    if (!config)
+        return false;
+    FcPattern *query = FcNameParse((const FcChar8 *)"sans-serif:style=Regular");
+    if (!query) {
+        FcConfigDestroy(config);
+        return false;
+    }
+    FcConfigSubstitute(config, query, FcMatchPattern);
+    FcDefaultSubstitute(query);
+    FcResult result;
+    FcPattern *match = FcFontMatch(config, query, &result);
+    FcPatternDestroy(query);
+    FcConfigDestroy(config);
+    if (!match)
+        return false;
+
+    FcChar8 *path;
+    int index;
+    FT_Library library;
+    if (FcPatternGetString(match, FC_FILE, 0, &path) != FcResultMatch ||
+        FcPatternGetInteger(match, FC_INDEX, 0, &index) != FcResultMatch ||
+        FT_Init_FreeType(&library)) {
+        FcPatternDestroy(match);
+        return false;
+    }
+    FT_Face face = NULL;
+    if (FT_New_Face(library, (const char *)path, index, &face) ||
+        FT_Set_Pixel_Sizes(face, 0, GLASE_SYSTEM_FONT_SIZE)) {
+        if (face)
+            FT_Done_Face(face);
+        FT_Done_FreeType(library);
+        FcPatternDestroy(match);
+        return false;
+    }
+    source->match = match;
+    source->library = library;
+    source->face = face;
+    source->ascent = face->size->metrics.ascender / 64.0f;
+    source->line_height = face->size->metrics.height / 64.0f;
+    return true;
+}
+
+static void glase_close_system_source(Glase_System_Source *source)
+{
+    FT_Done_Face(source->face);
+    FT_Done_FreeType(source->library);
+    FcPatternDestroy(source->match);
+}
+
+static bool glase_system_glyph(Glase_System_Source *source, Glase_Glyph *glyph,
+                              unsigned char *pixels, int stride)
+{
+    FT_UInt index = FT_Get_Char_Index(source->face, glyph->codepoint);
+    if (!index || FT_Load_Glyph(source->face, index, FT_LOAD_RENDER | FT_LOAD_NO_BITMAP))
+        return false;
+    FT_GlyphSlot slot = source->face->glyph;
+    const FT_Bitmap *bitmap = &slot->bitmap;
+    if (bitmap->width > GLASE_SYSTEM_CELL - 2 || bitmap->rows > GLASE_SYSTEM_CELL - 2 ||
+        (bitmap->width && bitmap->rows && bitmap->pixel_mode != FT_PIXEL_MODE_GRAY))
+        return false;
+
+    glyph->advance = slot->advance.x / 64.0f;
+    glyph->offset_x = (float)slot->bitmap_left;
+    glyph->offset_y = source->ascent - slot->bitmap_top;
+    glyph->width = (float)bitmap->width;
+    glyph->height = (float)bitmap->rows;
+    if (!bitmap->width || !bitmap->rows)
+        return true;
+
+    const unsigned char *row = bitmap->buffer;
+    if (bitmap->pitch < 0)
+        row += (bitmap->rows - 1) * (size_t)-bitmap->pitch;
+    for (unsigned int y = 0; y < bitmap->rows; ++y) {
+        for (unsigned int x = 0; x < bitmap->width; ++x)
+            pixels[y * stride + x] = row[x];
+        if (y + 1 < bitmap->rows)
+            row += bitmap->pitch;
+    }
+    return true;
+}
+#endif
+
+static GLuint glase_upload_system_atlas(const unsigned char *pixels)
+{
+    GLint texture, pbo, alignment, row_length, skip_pixels, skip_rows;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
+    glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &pbo);
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment);
+    glGetIntegerv(GL_UNPACK_ROW_LENGTH, &row_length);
+    glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &skip_pixels);
+    glGetIntegerv(GL_UNPACK_SKIP_ROWS, &skip_rows);
+
+    GLuint atlas = 0;
+    glGenTextures(1, &atlas);
+    if (!atlas)
+        return 0;
+    glBindTexture(GL_TEXTURE_2D, atlas);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+    glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, GLASE_SYSTEM_ATLAS_WIDTH,
+                 GLASE_SYSTEM_ATLAS_HEIGHT, 0, GL_RED, GL_UNSIGNED_BYTE, pixels);
+    GLint uploaded_width = 0;
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &uploaded_width);
+
+    glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, row_length);
+    glPixelStorei(GL_UNPACK_SKIP_PIXELS, skip_pixels);
+    glPixelStorei(GL_UNPACK_SKIP_ROWS, skip_rows);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, (GLuint)pbo);
+    glBindTexture(GL_TEXTURE_2D, (GLuint)texture);
+    if (uploaded_width != GLASE_SYSTEM_ATLAS_WIDTH) {
+        glDeleteTextures(1, &atlas);
+        return 0;
+    }
+    return atlas;
+}
+
+static bool glase_build_system_font(Glase_Renderer *renderer, char *error, int capacity)
+{
+    Glase_System_Source source;
+    if (!glase_open_system_source(&source))
+        return glase_error(error, capacity, "Could not load an installed system UI font.");
+
+    Glase_System_Font *system = (Glase_System_Font *)calloc(1, sizeof(*system));
+    unsigned char *pixels = (unsigned char *)calloc(GLASE_SYSTEM_ATLAS_WIDTH,
+                                                   GLASE_SYSTEM_ATLAS_HEIGHT);
+    if (!system || !pixels) {
+        free(system);
+        free(pixels);
+        glase_close_system_source(&source);
+        return glase_error(error, capacity, "Could not allocate the system font atlas.");
+    }
+
+    int count = 0;
+    for (int i = 0; i < GLASE_SYSTEM_GLYPH_COUNT; ++i) {
+        Glase_Glyph glyph = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+        glyph.codepoint = i < 95 ? (uint32_t)(32 + i) :
+                          i < 191 ? (uint32_t)(160 + i - 95) : 0xfffdu;
+        int x = (i % GLASE_SYSTEM_COLUMNS) * GLASE_SYSTEM_CELL + 1;
+        int y = (i / GLASE_SYSTEM_COLUMNS) * GLASE_SYSTEM_CELL + 1;
+        if (!glase_system_glyph(&source, &glyph, pixels + y * GLASE_SYSTEM_ATLAS_WIDTH + x,
+                                GLASE_SYSTEM_ATLAS_WIDTH))
+            continue;
+        glyph.u0 = (float)x / (float)GLASE_SYSTEM_ATLAS_WIDTH;
+        glyph.v0 = (float)y / (float)GLASE_SYSTEM_ATLAS_HEIGHT;
+        glyph.u1 = (x + glyph.width) / (float)GLASE_SYSTEM_ATLAS_WIDTH;
+        glyph.v1 = (y + glyph.height) / (float)GLASE_SYSTEM_ATLAS_HEIGHT;
+        system->glyphs[count++] = glyph;
+    }
+    float line_height = source.line_height;
+    glase_close_system_source(&source);
+
+    if (!count || system->glyphs[count - 1].codepoint != 0xfffd) {
+        for (int i = 0; i < count; ++i) {
+            if (system->glyphs[i].codepoint == '?') {
+                system->glyphs[count] = system->glyphs[i];
+                system->glyphs[count++].codepoint = 0xfffd;
+                break;
+            }
+        }
+    }
+    if (!count || system->glyphs[count - 1].codepoint != 0xfffd || !(line_height > 0)) {
+        free(pixels);
+        free(system);
+        return glase_error(error, capacity, "The system font has no usable replacement glyph.");
+    }
+
+    GLuint atlas = glase_upload_system_atlas(pixels);
+    free(pixels);
+    if (!atlas) {
+        free(system);
+        return glase_error(error, capacity, "Could not upload the system font atlas.");
+    }
+    Glase_Font font = {atlas, GLASE_SYSTEM_FONT_SIZE, line_height, system->glyphs, count};
+    system->font = font;
+    renderer->system_font = &system->font;
+    return true;
+}
+
+bool glase_use_system_font(Glase_Renderer *renderer, char *error, int error_capacity)
+{
+    if (!renderer || !renderer->program || !Clay_GetCurrentContext())
+        return glase_error(error, error_capacity, "Initialize GLASE and Clay before selecting a system font.");
+    if (!renderer->system_font && !glase_build_system_font(renderer, error, error_capacity))
+        return false;
+    glase_set_fonts(renderer, renderer->system_font, 1);
+    Clay_SetMeasureTextFunction(glase_measure_text, renderer);
+    Clay_ResetMeasureTextCache();
+    return true;
+}
+#endif
 
 static const Glase_Font *glase_font(const Glase_Renderer *renderer, uint16_t id)
 {
