@@ -1,5 +1,7 @@
 # GLASE
 
+**GL Adapter for Styled Elements**: the glaze for your Clay.
+
 GLASE is a header-only OpenGL renderer for Clay. Use it to draw a Clay UI in an
 existing C or C++ application's OpenGL context, or in a standalone GUI. The host
 owns its window, input, OpenGL loader, and frame loop. The demo uses GLFW and GLAD.
@@ -14,9 +16,28 @@ the compiler's include path. Continue to include `glase.h` and define
 pass the commands from
 `Clay_EndLayout()` to `glase_draw` with the layout and framebuffer dimensions.
 
-## Language and graphics compatibility
+## Supported platforms and dependencies
 
-The following configurations were verified with GCC 11.4 on WSL using strict
+GLASE 0.1.0 supports Windows and Linux. The test suite runs in CI with GCC on
+Linux and MSVC on Windows, and the full suite, including the OpenGL tests, was
+run natively on both. macOS is not supported. Forks are welcome to add it.
+
+| Dependency | Required for | Tested version |
+| --- | --- | --- |
+| OpenGL 3.3 core context | Drawing | Mesa llvmpipe on Linux, native drivers on Windows |
+| [Clay](https://github.com/nicbarker/clay/blob/v0.14/clay.h) | Layout and render commands | v0.14 |
+| GLAD 2 OpenGL loader | Drawing | The [`gl.h` distributed with GLFW 3.4](https://github.com/glfw/glfw/blob/3.4/deps/glad/gl.h) |
+| GDI (Windows SDK) | Optional system fonts on Windows | Windows SDK with MSVC |
+| Fontconfig and FreeType | Optional system fonts on Linux | The distro's packages |
+| GLFW 3.3 or newer, CMake 3.27 or newer | The demos and tests only | GLFW 3.3.6 on Linux |
+
+GLASE has a known limitation with Clay v0.14: wrapped text that uses
+`letterSpacing` is offset from its alignment. See
+[the API guide](API.md#text-with-a-custom-atlas) and the [changelog](CHANGELOG.md).
+
+## Language compatibility
+
+The following configurations were verified with GCC 11.4 using strict
 language modes and Clay v0.14.
 
 | Host language | Integration | Verification |
@@ -27,12 +48,12 @@ language modes and Clay v0.14.
 
 Clay v0.14's header rejects strict C++11 and C++17 compilation with GCC. For
 those applications, keep the Clay and GLASE headers in the C translation unit
-and declare the interface with `extern "C"` on the C++ side. The tests verify
-language modes on GCC 11.4. Older compiler releases and native Windows builds
-still need verification.
+and declare the interface with `extern "C"` on the C++ side. Older compiler
+releases have not been tested.
 
-The drawing code requires an OpenGL 3.3 core context and GLAD 2. The GLFW and
-CMake prerequisites below apply to building the example.
+Check the version you compiled against with `GLASE_VERSION_MAJOR`,
+`GLASE_VERSION_MINOR`, `GLASE_VERSION_PATCH`, `GLASE_VERSION_STRING`, or
+`GLASE_VERSION`, which is `major * 10000 + minor * 100 + patch`.
 
 ## Build the GLFW demo
 
@@ -74,11 +95,10 @@ intersections, host scissor restoration, and scroll input.
 Adjacent square-corner fills are submitted together in batches of up to 64
 rectangles. GLASE flushes the batch before a scissor change or a different draw
 command so translucent fills still blend in Clay's order. The demo's check
-counts OpenGL draw calls for a 132-rectangle scene with two clips. On the
-same scene, the previous renderer issued 132 draws and the batched renderer
-issued 4.
+counts OpenGL draw calls for a 132-rectangle scene with two clips.
 
-The demo was verified with GLFW 3.3.6 on WSL and the pinned headers above.
+The demo was verified with the pinned headers above on Linux with GLFW 3.3.6
+and on Windows.
 
 To try [system fonts](API.md#text-with-the-system-font), pass
 `-DGLASE_BUILD_SYSTEM_FONT_DEMO=ON` when configuring CMake and run

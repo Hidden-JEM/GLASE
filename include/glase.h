@@ -1,9 +1,18 @@
 /*
- * Copyright (c) 2026 James E. Mick
+ * Copyright (c) 2026 Hidden-JEM
  * Licensed under the MIT License. See LICENSE in the project root.
  */
 #ifndef GLASE_H_INCLUDED
 #define GLASE_H_INCLUDED
+
+/* GLASE release version. These match the CMake project version. */
+#define GLASE_VERSION_MAJOR 0
+#define GLASE_VERSION_MINOR 1
+#define GLASE_VERSION_PATCH 0
+#define GLASE_VERSION_STRING "0.1.0"
+/* One integer for comparisons: major * 10000 + minor * 100 + patch. */
+#define GLASE_VERSION \
+    (GLASE_VERSION_MAJOR * 10000 + GLASE_VERSION_MINOR * 100 + GLASE_VERSION_PATCH)
 
 #include <stdbool.h>
 #include <stdint.h>

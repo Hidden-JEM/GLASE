@@ -54,6 +54,17 @@ foreach(test utf8 measure api draw)
     set_tests_properties(unit.${test} PROPERTIES LABELS unit)
 endforeach()
 
+# unit.api checks glase.h's version macros against the root project version.
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../CMakeLists.txt" GLASE_PROJECT_LINE
+    REGEX "^project\\(glase VERSION [0-9]+\\.[0-9]+\\.[0-9]+")
+if(NOT GLASE_PROJECT_LINE MATCHES "VERSION ([0-9]+)\\.([0-9]+)\\.([0-9]+)")
+    message(FATAL_ERROR "Could not read the GLASE project version from CMakeLists.txt")
+endif()
+target_compile_definitions(glase_test_api PRIVATE
+    GLASE_EXPECTED_VERSION_MAJOR=${CMAKE_MATCH_1}
+    GLASE_EXPECTED_VERSION_MINOR=${CMAKE_MATCH_2}
+    GLASE_EXPECTED_VERSION_PATCH=${CMAKE_MATCH_3})
+
 # Private headers: including one directly, or out of order, must fail at
 # compile time with a clear diagnostic. Each case is a compile-only target
 # outside ALL that unit.private_headers builds and expects to fail.

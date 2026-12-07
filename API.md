@@ -5,6 +5,12 @@ current OpenGL draw framebuffer. The host supplies an OpenGL 3.3 core context
 with GLAD 2 loaded and owns the window, input, frame loop, and presentation.
 See the [GLFW example](examples/glfw_demo.c) for those pieces together.
 
+This guide describes GLASE 0.1.0, which supports Windows and Linux. macOS is
+not supported, and forks are welcome to add it. The tested versions are Clay
+v0.14 and the GLAD 2 `gl.h` distributed with GLFW 3.4. Optional system fonts
+use GDI on Windows and Fontconfig with FreeType on Linux. See
+[supported platforms and dependencies](README.md#supported-platforms-and-dependencies).
+
 ## Add GLASE to your application
 
 - Copy the full GLASE `include/` tree, preserving its directory layout, and put
@@ -20,7 +26,7 @@ See the [GLFW example](examples/glfw_demo.c) for those pieces together.
   `GLAD_GL_IMPLEMENTATION` immediately after including `glad/gl.h`.
 - For an older C++ host, keep both headers in a C99 translation unit and
   expose your own C functions with `extern "C"` declarations on the C++ side.
-  See [tested language modes](README.md#language-and-graphics-compatibility).
+  See [tested language modes](README.md#language-compatibility).
 
 ### With CMake
 
@@ -204,7 +210,7 @@ Clay_SetMeasureTextFunction(glase_measure_text, &ui.renderer);
   malformed UTF-8 when the atlas includes that entry. Clay wraps and positions
   the lines. This path covers simple text without shaping, kerning, or
   bidirectional layout.
-- Known Clay v0.14 limitation: when text with `letterSpacing` wraps, Clay
+- Known Clay v0.14 limitation (GLASE 0.1.0 ships with it): when text with `letterSpacing` wraps, Clay
   computes each wrapped line wider than the drawn text by a multiple of
   `letterSpacing`, about one per word. Left-aligned lines are placed
   correctly. Centered lines drift left by half that excess and right-aligned
