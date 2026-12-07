@@ -2,6 +2,18 @@
  * Copyright (c) 2026 James E. Mick
  * Licensed under the MIT License. See LICENSE in the project root.
  */
+/* Private GLASE implementation header: shaders, renderer setup and teardown,
+ * and glase_error.
+ *
+ * Included first by glase.h when GLASE_IMPLEMENTATION is defined. Uses the
+ * public declarations in glase.h, GLAD, and snprintf (<stdio.h>). Defines
+ * GLASE_TEXTURE_* and GLASE_RECTANGLE_BATCH_SIZE for draw.h and text.h;
+ * glase.h undefines GLASE_RECTANGLE_BATCH_SIZE after the last header.
+ */
+#ifndef GLASE_IMPLEMENTATION_INCLUDED
+#error "glase/detail/renderer.h is private. Include glase.h with GLASE_IMPLEMENTATION defined."
+#endif
+#define GLASE_DETAIL_RENDERER_H
 
 enum {
     GLASE_TEXTURE_NONE,

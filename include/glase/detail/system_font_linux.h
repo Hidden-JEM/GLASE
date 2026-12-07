@@ -3,6 +3,14 @@
  * Licensed under the MIT License. See LICENSE in the project root.
  */
 
+/* Private GLASE implementation header: the Fontconfig and FreeType system font backend.
+ * Implements the backend contract documented in system_font.h, which
+ * includes this file.
+ */
+#ifndef GLASE_DETAIL_SYSTEM_FONT_H
+#error "glase/detail/system_font_linux.h is private. Include glase.h with GLASE_IMPLEMENTATION and GLASE_ENABLE_SYSTEM_FONTS defined."
+#endif
+
 #include <fontconfig/fontconfig.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -74,7 +82,7 @@ static bool glase_system_glyph(Glase_System_Source *source, Glase_Glyph *glyph,
         return false;
     FT_GlyphSlot slot = source->face->glyph;
     const FT_Bitmap *bitmap = &slot->bitmap;
-    if (bitmap->width > GLASE_SYSTEM_CELL - 2 || bitmap->rows > GLASE_SYSTEM_CELL - 2 ||
+    if (bitmap->width > GLASE_SYSTEM_GLYPH_MAX || bitmap->rows > GLASE_SYSTEM_GLYPH_MAX ||
         (bitmap->width && bitmap->rows && bitmap->pixel_mode != FT_PIXEL_MODE_GRAY))
         return false;
 

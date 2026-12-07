@@ -98,6 +98,11 @@ browser and settings panel, with a C99 frontend and a C++11 state model.
   `system_font_windows.h` and `system_font_linux.h` load and rasterize the
   platform's font.
 
+Each private header starts with what it provides and what it uses, and fails
+to compile with a message naming the fix if it is included directly or out of
+order. `system_font.h` documents the contract a platform backend implements:
+font metrics, the glyph callback's pixel stride and bounds, and who owns what.
+
 ## Contributing
 
 Use [GitHub Issues](https://github.com/Hidden-JEM/GLASE/issues) to report a bug

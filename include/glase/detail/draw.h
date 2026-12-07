@@ -3,6 +3,20 @@
  * Licensed under the MIT License. See LICENSE in the project root.
  */
 
+/* Private GLASE implementation header: glase_draw, rectangle batching,
+ * clipping, and saving and restoring the host's OpenGL state.
+ *
+ * Included last by glase.h. Uses GLASE_RECTANGLE_BATCH_SIZE and
+ * GLASE_TEXTURE_* (renderer.h), glase_draw_text (text.h), malloc and free
+ * (<stdlib.h>), and GLAD.
+ */
+#ifndef GLASE_IMPLEMENTATION_INCLUDED
+#error "glase/detail/draw.h is private. Include glase.h with GLASE_IMPLEMENTATION defined."
+#endif
+#ifndef GLASE_DETAIL_TEXT_H
+#error "glase/detail/draw.h requires glase/detail/renderer.h and text.h. Include glase.h instead."
+#endif
+
 typedef struct Glase_Rectangle_Batch {
     float boxes[GLASE_RECTANGLE_BATCH_SIZE][4];
     float colors[GLASE_RECTANGLE_BATCH_SIZE][4];

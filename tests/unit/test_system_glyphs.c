@@ -9,6 +9,8 @@
  *    and no pixels, so text measures with a real space (HID-35)
  *  - visible glyphs fit their atlas cell and write coverage
  *  - every printable ASCII and Latin-1 code point except U+00AD is extracted
+ *  - the atlas layout follows from its named ranges and cell sizes, and a
+ *    font without U+FFFD falls back to '?' (HID-30)
  */
 #define GLASE_ENABLE_SYSTEM_FONTS
 #include "../common/unit_prelude.h"
@@ -55,8 +57,8 @@ static void visible_glyphs_fit_their_cell(void)
     Glase_Glyph glyph;
     CHECK(extract('H', &glyph));
     CHECK(glyph.advance > 0);
-    CHECK(glyph.width > 0 && glyph.width <= GLASE_SYSTEM_CELL - 2);
-    CHECK(glyph.height > 0 && glyph.height <= GLASE_SYSTEM_CELL - 2);
+    CHECK(glyph.width > 0 && glyph.width <= GLASE_SYSTEM_GLYPH_MAX);
+    CHECK(glyph.height > 0 && glyph.height <= GLASE_SYSTEM_GLYPH_MAX);
     int lit = 0;
     for (int y = 0; y < (int)glyph.height; ++y)
         for (int x = 0; x < (int)glyph.width; ++x)
@@ -88,8 +90,60 @@ static void extracts_printable_ascii_and_latin1(void)
     CHECK_INT(missing, 0);
 }
 
+static void atlas_layout_follows_named_ranges(void)
+{
+    /* 95 ASCII + 96 Latin-1 + U+FFFD in 16 columns of 64-texel cells. */
+    CHECK_INT(GLASE_SYSTEM_GLYPH_COUNT, 192);
+    CHECK_INT(GLASE_SYSTEM_ROWS, 12);
+    CHECK_INT(GLASE_SYSTEM_ATLAS_WIDTH, 1024);
+    CHECK_INT(GLASE_SYSTEM_ATLAS_HEIGHT, 768);
+    CHECK_INT(GLASE_SYSTEM_GLYPH_MAX, 62);
+    /* The rows are just enough for every glyph. */
+    CHECK(GLASE_SYSTEM_ROWS * GLASE_SYSTEM_COLUMNS >= GLASE_SYSTEM_GLYPH_COUNT);
+    CHECK((GLASE_SYSTEM_ROWS - 1) * GLASE_SYSTEM_COLUMNS < GLASE_SYSTEM_GLYPH_COUNT);
+
+    CHECK_INT(glase_system_codepoint(0), 0x20);
+    CHECK_INT(glase_system_codepoint(GLASE_SYSTEM_ASCII_COUNT - 1), 0x7e);
+    CHECK_INT(glase_system_codepoint(GLASE_SYSTEM_ASCII_COUNT), 0xa0);
+    CHECK_INT(glase_system_codepoint(GLASE_SYSTEM_GLYPH_COUNT - 2), 0xff);
+    CHECK_INT(glase_system_codepoint(GLASE_SYSTEM_GLYPH_COUNT - 1), GLASE_REPLACEMENT_CODEPOINT);
+    int unsorted = 0;
+    for (int i = 1; i < GLASE_SYSTEM_GLYPH_COUNT; ++i)
+        unsorted += glase_system_codepoint(i - 1) >= glase_system_codepoint(i);
+    CHECK_INT(unsorted, 0);
+}
+
+static void replacement_glyph_falls_back_to_question_mark(void)
+{
+    Glase_Glyph glyphs[GLASE_SYSTEM_GLYPH_COUNT];
+    memset(glyphs, 0, sizeof glyphs);
+    glyphs[0].codepoint = 'A';
+    glyphs[1].codepoint = '?';
+    glyphs[1].advance = 7;
+    glyphs[1].u0 = 0.25f;
+    int count = 2;
+    CHECK(glase_ensure_replacement_glyph(glyphs, &count));
+    CHECK_INT(count, 3);
+    CHECK_INT(glyphs[2].codepoint, GLASE_REPLACEMENT_CODEPOINT);
+    CHECK_NEAR(glyphs[2].advance, 7, 0);       /* reuses '?' and its cell */
+    CHECK_NEAR(glyphs[2].u0, 0.25f, 0);
+
+    /* Already present: unchanged. */
+    CHECK(glase_ensure_replacement_glyph(glyphs, &count));
+    CHECK_INT(count, 3);
+
+    /* Neither U+FFFD nor '?': the atlas is rejected. */
+    count = 1;
+    CHECK(!glase_ensure_replacement_glyph(glyphs, &count));
+    CHECK_INT(count, 1);
+    count = 0;
+    CHECK(!glase_ensure_replacement_glyph(glyphs, &count));
+}
+
 int main(void)
 {
+    CHECK_RUN(atlas_layout_follows_named_ranges);
+    CHECK_RUN(replacement_glyph_falls_back_to_question_mark);
     if (!glase_open_system_source(&source)) {
         fprintf(stderr, "no system UI font available\n");
         return 77;

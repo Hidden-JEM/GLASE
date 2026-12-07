@@ -3,6 +3,23 @@
  * Licensed under the MIT License. See LICENSE in the project root.
  */
 
+/* Private GLASE implementation header: font registration, UTF-8 decoding,
+ * glyph lookup, text measurement, and glyph drawing.
+ *
+ * Included by glase.h after renderer.h. Uses the renderer's uniform
+ * locations and GLASE_TEXTURE_GLYPH (renderer.h) and GLAD.
+ */
+#ifndef GLASE_IMPLEMENTATION_INCLUDED
+#error "glase/detail/text.h is private. Include glase.h with GLASE_IMPLEMENTATION defined."
+#endif
+#ifndef GLASE_DETAIL_RENDERER_H
+#error "glase/detail/text.h requires glase/detail/renderer.h. Include glase.h instead."
+#endif
+#define GLASE_DETAIL_TEXT_H
+
+/* U+FFFD: decoded for malformed UTF-8 and drawn for missing glyphs. */
+#define GLASE_REPLACEMENT_CODEPOINT 0xfffdu
+
 #ifndef NDEBUG
 #include <assert.h>
 #endif
@@ -39,20 +56,20 @@ static uint32_t glase_next_codepoint(const unsigned char **cursor,
         return first;
 
     if (first < 0xc2 || first > 0xf4)
-        return 0xfffd;
+        return GLASE_REPLACEMENT_CODEPOINT;
     int tails = first < 0xe0 ? 1 : (first < 0xf0 ? 2 : 3);
     uint32_t value = first & (0x7f >> (tails + 1));
     for (int i = 0; i < tails; ++i) {
         if (*cursor == end)
-            return 0xfffd;
+            return GLASE_REPLACEMENT_CODEPOINT;
         unsigned int byte = **cursor;
         if ((byte & 0xc0) != 0x80)
-            return 0xfffd;
+            return GLASE_REPLACEMENT_CODEPOINT;
         if (i == 0 && ((first == 0xe0 && byte < 0xa0) ||
                        (first == 0xed && byte > 0x9f) ||
                        (first == 0xf0 && byte < 0x90) ||
                        (first == 0xf4 && byte > 0x8f)))
-            return 0xfffd;
+            return GLASE_REPLACEMENT_CODEPOINT;
         ++*cursor;
         value = (value << 6) | (byte & 0x3f);
     }
@@ -77,7 +94,7 @@ static const Glase_Glyph *glase_glyph(const Glase_Font *font, uint32_t codepoint
 static const Glase_Glyph *glase_text_glyph(const Glase_Font *font, uint32_t codepoint)
 {
     const Glase_Glyph *glyph = glase_glyph(font, codepoint);
-    return glyph ? glyph : glase_glyph(font, 0xfffd);
+    return glyph ? glyph : glase_glyph(font, GLASE_REPLACEMENT_CODEPOINT);
 }
 
 Clay_Dimensions glase_measure_text(Clay_StringSlice text, Clay_TextElementConfig *config,
