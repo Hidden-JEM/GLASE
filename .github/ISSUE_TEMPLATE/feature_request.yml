@@ -1,0 +1,13 @@
+name: Feature request
+description: Suggest a change or addition to GLASE.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: GLASE is maintained on a best-effort basis, so not every request will be picked up.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like GLASE to do, and why?
+    validations:
+      required: true
