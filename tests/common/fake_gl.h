@@ -62,6 +62,9 @@ typedef struct Fake_GL {
     int fail_gen_vertex_array;
     const char *info_log;
 
+    /* The source passed to glShaderSource for each shader, in creation order. */
+    const char *shader_sources[2];
+
     /* Counters. */
     long calls;
     int shaders_created, shaders_deleted;
@@ -102,7 +105,12 @@ static GLuint GLAD_API_PTR fake_glCreateShader(GLenum type)
 }
 static void GLAD_API_PTR fake_glShaderSource(GLuint s, GLsizei n, const GLchar *const *src,
                                              const GLint *len)
-{ (void)s; (void)n; (void)src; (void)len; FAKE_CALL(); }
+{
+    (void)len; FAKE_CALL();
+    unsigned int index = s - 101u;   /* glCreateShader returns 100 + count */
+    if (n > 0 && index < sizeof(fake_gl.shader_sources) / sizeof(fake_gl.shader_sources[0]))
+        fake_gl.shader_sources[index] = src[0];
+}
 static void GLAD_API_PTR fake_glCompileShader(GLuint s) { (void)s; FAKE_CALL(); ++fake_gl.compile_calls; }
 static void GLAD_API_PTR fake_glGetShaderiv(GLuint s, GLenum pname, GLint *value)
 {

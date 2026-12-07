@@ -52,6 +52,38 @@ static void init_succeeds_and_resolves_uniforms(void)
     check_balanced();
 }
 
+/* HID-31: the fragment shader's texture modes come from the C constants, so
+ * renumbering GLASE_TEXTURE_* can't silently desynchronize them.
+ */
+static void shader_texture_modes_match_c_constants(void)
+{
+    fake_gl_install();
+    Glase_Renderer r;
+    memset(&r, 0, sizeof(r));
+    CHECK(glase_init(&r, NULL, 0));
+    const char *fragment = fake_gl.shader_sources[1];
+    CHECK(fragment != NULL);
+    if (fragment) {
+        char line[64];
+        snprintf(line, sizeof line, "\n#define GLASE_TEXTURE_GLYPH %d\n", GLASE_TEXTURE_GLYPH);
+        CHECK_STR_CONTAINS(fragment, line);
+        snprintf(line, sizeof line, "\n#define GLASE_TEXTURE_IMAGE %d\n", GLASE_TEXTURE_IMAGE);
+        CHECK_STR_CONTAINS(fragment, line);
+        CHECK_STR_CONTAINS(fragment, "texture_mode == GLASE_TEXTURE_GLYPH");
+        CHECK_STR_CONTAINS(fragment, "texture_mode == GLASE_TEXTURE_IMAGE");
+        /* No numeric literal compares remain. */
+        for (int mode = 0; mode < 10; ++mode) {
+            char literal[32];
+            snprintf(literal, sizeof literal, "texture_mode == %d", mode);
+            CHECK_MSG(!strstr(fragment, literal), "fragment shader still has \"%s\"", literal);
+        }
+    }
+    CHECK(GLASE_TEXTURE_NONE != GLASE_TEXTURE_GLYPH &&
+          GLASE_TEXTURE_NONE != GLASE_TEXTURE_IMAGE &&
+          GLASE_TEXTURE_GLYPH != GLASE_TEXTURE_IMAGE);
+    glase_destroy(&r);
+}
+
 static void init_without_glad_fails_cleanly(void)
 {
     fake_gl_install();
@@ -225,6 +257,7 @@ static void draw_uses_full_framebuffer_viewport_and_restores_it(void)
 int main(void)
 {
     CHECK_RUN(init_succeeds_and_resolves_uniforms);
+    CHECK_RUN(shader_texture_modes_match_c_constants);
     CHECK_RUN(init_without_glad_fails_cleanly);
     CHECK_RUN(init_failures_release_everything);
     CHECK_RUN(destroy_releases_once_and_clears_fonts);
