@@ -4,7 +4,7 @@ All notable changes to GLASE are listed here. GLASE uses
 [semantic versioning](https://semver.org/). Before 1.0.0, a minor release can
 change the API.
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-07
 
 The first release of GLASE, a header-only OpenGL 3.3 renderer for Clay.
 
