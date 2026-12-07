@@ -130,6 +130,10 @@ font metrics, the glyph callback's pixel stride and bounds, and who owns what.
 
 ## Contributing
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full guidelines and
+[SECURITY.md](SECURITY.md) to report a vulnerability privately. Support is
+best effort.
+
 Use [GitHub Issues](https://github.com/Hidden-JEM/GLASE/issues) to report a bug
 or propose a change. To contribute from a fork, use a branch name of your choice
 and open a pull request against `main`. If it fixes an existing GitHub issue,
