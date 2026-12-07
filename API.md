@@ -178,6 +178,13 @@ Clay_SetMeasureTextFunction(glase_measure_text, &ui.renderer);
   malformed UTF-8 when the atlas includes that entry. Clay wraps and positions
   the lines. This path covers simple text without shaping, kerning, or
   bidirectional layout.
+- Known Clay v0.14 limitation: when text with `letterSpacing` wraps, Clay
+  computes each wrapped line wider than the drawn text by a multiple of
+  `letterSpacing`, about one per word. Left-aligned lines are placed
+  correctly. Centered lines drift left by half that excess and right-aligned
+  lines by all of it, and lines can wrap before they fill the container. The fix is in Clay
+  ([nicbarker/clay#642](https://github.com/nicbarker/clay/pull/642)), not in
+  GLASE's measurement. Unwrapped text is positioned correctly.
 
 Supply counts that match the borrowed font and glyph arrays. Keep the font
 table, glyph arrays, and textures valid through layout and draw. The host

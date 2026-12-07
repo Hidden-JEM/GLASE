@@ -8,6 +8,8 @@
  * fontSize / nominal_size, applies letter spacing, falls back to U+FFFD
  * when present, and issues no OpenGL calls.
  */
+#include <stdlib.h>
+
 #include "../common/unit_prelude.h"
 
 static Glase_Renderer renderer;
@@ -258,6 +260,140 @@ static void clay_text_box_matches_drawn_width(void)
     }
 }
 
+/* ---- Wrapped text alignment with letter spacing (HID-32) ------------------
+ *
+ * Clay v0.14 positions each wrapped line from a width it computes itself:
+ * the sum of its cached word widths plus one letterSpacing per word, minus
+ * one letterSpacing (clay.h, the wrapped-line pass in
+ * Clay__CalculateFinalLayout). Its unwrapped pass, which PR 13 matched, adds
+ * no per-word spacing. So for a wrapped line Clay's box is wider than the
+ * text GLASE draws by a multiple of letterSpacing. Left-aligned lines start
+ * at the box's left edge and look right; centered and right-aligned lines
+ * shift left by half or all of the excess. No measurement callback can match
+ * both passes, so the fix belongs in Clay: nicbarker/clay PR 642 removes the
+ * per-word spacing and makes this test place every line within a pixel.
+ *
+ * This test forces wrapping with deterministic metrics at spacing 0, 3 and 6
+ * and checks every alignment in framebuffer pixels:
+ *  - GLASE draws each line at its box's left edge with its natural width.
+ *  - Left alignment, and every alignment at spacing 0, is within a pixel.
+ *  - Centered and right-aligned lines are within a pixel, or, with Clay
+ *    v0.14, off by exactly the excess in Clay's box. Build with
+ *    GLASE_TEST_STRICT_WRAP to fail on that known Clay defect too, for
+ *    example when trying a newer Clay.
+ */
+
+static const Glase_Glyph wrap_glyphs[] = {
+    {' ', 5, 0, 0, 0, 0, 0, 0, 0, 0},
+    {'A', 10, 0, 0, 10, 10, 0, 0, 1, 1},
+    {'B', 10, 0, 0, 10, 10, 0, 0, 1, 1},
+    {0xfffd, 10, 0, 0, 10, 10, 0, 0, 1, 1},
+};
+
+static int wrap_known_clay_defects;
+
+static void check_wrapped_alignment(Glase_Renderer *draw_renderer, uint16_t spacing,
+                                    Clay_TextAlignment alignment)
+{
+    /* Layout units map 1:1 to framebuffer pixels. */
+    const float container_x = 20, container_width = 100, size = 200;
+    const char *text = "AB AB AB AB AB";
+    uint32_t capacity = Clay_MinMemorySize();
+    void *memory = malloc(capacity);
+    Clay_Initialize(Clay_CreateArenaWithCapacityAndMemory(capacity, memory),
+                    test_size(size, size), (Clay_ErrorHandler){0});
+    Clay_SetMeasureTextFunction(glase_measure_text, draw_renderer);
+    Clay_BeginLayout();
+    Clay_String string = {false, (int32_t)strlen(text), text};
+    CLAY({.id = CLAY_ID("root"), .layout = {.padding = {(uint16_t)container_x, 0, 0, 0}}}) {
+        CLAY({.id = CLAY_ID("column"),
+              .layout = {.sizing = {CLAY_SIZING_FIXED(container_width), CLAY_SIZING_FIT(0)}}}) {
+            CLAY_TEXT(string, CLAY_TEXT_CONFIG({.fontSize = 10, .letterSpacing = spacing,
+                                                .textAlignment = alignment,
+                                                .textColor = {255, 255, 255, 255}}));
+        }
+    }
+    Clay_RenderCommandArray commands = Clay_EndLayout();
+
+    static const char *names[] = {"left", "center", "right"};
+    int lines = 0;
+    for (int i = 0; i < commands.length; ++i) {
+        const Clay_RenderCommand *command = &commands.internalArray[i];
+        if (command->commandType != CLAY_RENDER_COMMAND_TYPE_TEXT)
+            continue;
+        ++lines;
+        Clay_TextRenderData line = command->renderData.text;
+        Clay_BoundingBox box = command->boundingBox;
+
+        fake_gl_reset_log();
+        glase_draw(draw_renderer, test_commands((Clay_RenderCommand *)command, 1),
+                   test_size(size, size), (int)size, (int)size);
+        float lo = 1e9f, hi = -1e9f;
+        for (int d = 0; d < fake_gl.draw_count; ++d) {
+            float x = fake_gl.draws[d].rectangle[0];
+            float right = x + fake_gl.draws[d].rectangle[2];
+            lo = x < lo ? x : lo;
+            hi = right > hi ? right : hi;
+        }
+        CHECK(fake_gl.draw_count > 0);
+
+        /* GLASE's side: natural width at the box's left edge. */
+        Clay_TextElementConfig config = test_text_config(0, line.fontSize, spacing);
+        float natural = glase_measure_text(line.stringContents, &config, draw_renderer).width -
+                        spacing;
+        CHECK_MSG(fabs(lo - box.x) < 1e-3, "spacing %u %s: ink starts at %g, box at %g",
+                  spacing, names[alignment], (double)lo, (double)box.x);
+        CHECK_MSG(fabs((hi - lo) - natural) < 1e-3,
+                  "spacing %u %s: ink %g wide, natural width %g", spacing,
+                  names[alignment], (double)(hi - lo), (double)natural);
+
+        float error = alignment == CLAY_TEXT_ALIGN_LEFT ? lo - container_x :
+                      alignment == CLAY_TEXT_ALIGN_CENTER ?
+                          (lo + hi) / 2 - (container_x + container_width / 2) :
+                          hi - (container_x + container_width);
+        if (fabs(error) <= 1.0f)
+            continue;
+        /* Clay v0.14's wrapped-line excess, and the shift it causes. */
+        float excess = box.width - natural;
+        float shift = alignment == CLAY_TEXT_ALIGN_CENTER ? -excess / 2 : -excess;
+        bool known = alignment != CLAY_TEXT_ALIGN_LEFT && spacing > 0 && excess > 0 &&
+                     fabs(error - shift) < 1e-3;
+#ifdef GLASE_TEST_STRICT_WRAP
+        known = false;
+#endif
+        if (known) {
+            ++wrap_known_clay_defects;
+            continue;
+        }
+        CHECK_MSG(false, "spacing %u %s line \"%.*s\": off by %g px (Clay box excess %g)",
+                  spacing, names[alignment], (int)line.stringContents.length,
+                  line.stringContents.chars, (double)error, (double)excess);
+    }
+    CHECK_MSG(lines >= 2, "spacing %u %s: expected a forced wrap, got %d line(s)", spacing,
+              names[alignment], lines);
+    Clay_SetCurrentContext(NULL);
+    free(memory);
+}
+
+static void wrapped_lines_align_with_letter_spacing(void)
+{
+    fake_gl_install();
+    Glase_Renderer draw_renderer = fake_renderer();
+    Glase_Font font = {7, 10.0f, 12.0f, wrap_glyphs, TEST_COUNT(wrap_glyphs)};
+    glase_set_fonts(&draw_renderer, &font, 1);
+    wrap_known_clay_defects = 0;
+    static const uint16_t spacings[] = {0, 3, 6};
+    for (int i = 0; i < TEST_COUNT(spacings); ++i) {
+        check_wrapped_alignment(&draw_renderer, spacings[i], CLAY_TEXT_ALIGN_LEFT);
+        check_wrapped_alignment(&draw_renderer, spacings[i], CLAY_TEXT_ALIGN_CENTER);
+        check_wrapped_alignment(&draw_renderer, spacings[i], CLAY_TEXT_ALIGN_RIGHT);
+    }
+    if (wrap_known_clay_defects)
+        printf("note: %d wrapped line(s) misplaced by Clay's wrapped-line width "
+               "(known Clay v0.14 defect, nicbarker/clay PR 642)\n", wrap_known_clay_defects);
+    glase_destroy(&draw_renderer);
+}
+
 int main(void)
 {
     CHECK_RUN(width_is_sum_of_advances_at_nominal_size);
@@ -274,5 +410,6 @@ int main(void)
     CHECK_RUN(set_fonts_clears_on_null_or_nonpositive_count);
     CHECK_RUN(measurement_issues_no_gl_calls);
     CHECK_RUN(clay_text_box_matches_drawn_width);
+    CHECK_RUN(wrapped_lines_align_with_letter_spacing);
     return check_finish("measure");
 }

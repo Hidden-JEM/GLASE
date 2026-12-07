@@ -8,7 +8,7 @@ is unchanged. The GUI workbench remains a separate manual and `--check` test.
 | Suite | Needs | Covers |
 | --- | --- | --- |
 | `unit.utf8` | Clay and GLAD headers | UTF-8 decoding: every sequence length, overlong forms, surrogates, values above U+10FFFF, truncation at the end of a slice, and recovery after bad bytes |
-| `unit.measure` | Clay and GLAD headers | `glase_measure_text` and `glase_set_fonts`: scaling, letter spacing, U+FFFD fallback, invalid font IDs and fonts, empty text, no GL calls, and Clay's text boxes against the width GLASE draws |
+| `unit.measure` | Clay and GLAD headers | `glase_measure_text` and `glase_set_fonts`: scaling, letter spacing, U+FFFD fallback, invalid font IDs and fonts, empty text, no GL calls, Clay's text boxes against the width GLASE draws, and forced-wrap left, centered and right alignment at letter spacing 0, 3 and 6 |
 | `unit.api` | Clay and GLAD headers | `glase_init` and `glase_destroy`: diagnostics with `NULL, 0` and small buffers, every failure path releasing its GL objects, repeated destroy, and `glase_draw` skipping bad sizes and empty commands without GL calls |
 | `unit.draw` | Clay and GLAD headers | Command dispatch: batches of up to 64 in Clay order, flushes before scissors and other commands, the README's 4-draw scene, scissor mapping, rounding, intersection, single-axis and unbalanced clips, nesting past 16 levels, radius clamping, border widths, glyph placement, and image UVs and tint |
 | `unit.private_headers` | Clay and GLAD headers | Including a `glase/detail/` header directly, or before the headers it needs, fails to compile with a diagnostic that names the fix. Each case is a compile-only target outside `ALL` that the test builds and expects to fail |
@@ -40,6 +40,17 @@ On a Linux machine without a display, run the last step as
 tests report as skipped when no context is available. Run `ctest -L unit`
 for only the tests that need no GPU. Pass `-DGLASE_TEST_RENDER=OFF` or
 `-DGLASE_TEST_SYSTEM_FONT=OFF` to skip building those suites.
+
+### Wrapped text and Clay's letter spacing
+
+`wrapped_lines_align_with_letter_spacing` in `unit.measure` expects every
+wrapped line within one framebuffer pixel of its alignment. Clay v0.14 sizes
+wrapped lines too wide by a multiple of `letterSpacing`, so centered and
+right-aligned lines with spacing miss. The test accepts that miss only when
+it equals the excess in Clay's box, and it prints a note. GLASE must still
+draw each line at its box's left edge with its natural width. To check a
+newer Clay, build with `-DCMAKE_C_FLAGS=-DGLASE_TEST_STRICT_WRAP`, which turns
+the known Clay defect into failures.
 
 ## Platforms
 
