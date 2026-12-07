@@ -43,6 +43,102 @@ static void glase_apply_clip(const Glase_Clip *clip, int framebuffer_height)
               clip->right - clip->left, clip->bottom - clip->top);
 }
 
+/* Intersect a parent clip with a scissor command's bounds, in framebuffer
+ * pixels. Clay's floating-root scissors carry bounds but omit both axis
+ * flags, so a command with neither flag clips both axes.
+ */
+static Glase_Clip glase_intersect_clip(Glase_Clip parent, Clay_BoundingBox box,
+                                       Clay_ClipRenderData axes, Clay_Dimensions layout_size,
+                                       int framebuffer_width, int framebuffer_height)
+{
+    Glase_Clip clip = parent;
+    if (axes.horizontal || !axes.vertical) {
+        int left = glase_clip_edge(box.x, layout_size.width, framebuffer_width);
+        int right = glase_clip_edge((double)box.x + box.width,
+                                    layout_size.width, framebuffer_width);
+        if (left > clip.left)
+            clip.left = left;
+        if (right < clip.right)
+            clip.right = right;
+        if (clip.right < clip.left)
+            clip.right = clip.left;
+    }
+    if (axes.vertical || !axes.horizontal) {
+        int top = glase_clip_edge(box.y, layout_size.height, framebuffer_height);
+        int bottom = glase_clip_edge((double)box.y + box.height,
+                                     layout_size.height, framebuffer_height);
+        if (top > clip.top)
+            clip.top = top;
+        if (bottom < clip.bottom)
+            clip.bottom = bottom;
+        if (clip.bottom < clip.top)
+            clip.bottom = clip.top;
+    }
+    return clip;
+}
+
+/* Clip stack. Entry 0 is the full framebuffer; depth counts open scissors.
+ * Most UIs nest shallowly, so the stack lives on the caller's stack unless
+ * the pre-scan finds deeper nesting.
+ */
+enum { GLASE_LOCAL_CLIP_DEPTH = 16 };
+
+typedef struct Glase_Clip_Stack {
+    Glase_Clip local[GLASE_LOCAL_CLIP_DEPTH];
+    Glase_Clip *clips;
+    size_t depth;
+    int framebuffer_height;
+} Glase_Clip_Stack;
+
+static bool glase_clip_stack_init(Glase_Clip_Stack *stack, size_t max_depth,
+                                  int framebuffer_width, int framebuffer_height)
+{
+    stack->clips = stack->local;
+    if (max_depth >= GLASE_LOCAL_CLIP_DEPTH) {
+        if (max_depth >= SIZE_MAX / sizeof(*stack->clips))
+            return false;
+        stack->clips = (Glase_Clip *)malloc((max_depth + 1) * sizeof(*stack->clips));
+        if (!stack->clips)
+            return false;
+    }
+    Glase_Clip full_clip = {0, 0, framebuffer_width, framebuffer_height};
+    stack->clips[0] = full_clip;
+    stack->depth = 0;
+    stack->framebuffer_height = framebuffer_height;
+    return true;
+}
+
+static void glase_clip_stack_free(Glase_Clip_Stack *stack)
+{
+    if (stack->clips != stack->local)
+        free(stack->clips);
+    stack->clips = NULL;
+}
+
+static const Glase_Clip *glase_clip_top(const Glase_Clip_Stack *stack)
+{
+    return &stack->clips[stack->depth];
+}
+
+/* The pre-scan sized the stack for the deepest nesting in the commands. */
+static void glase_push_clip(Glase_Clip_Stack *stack, Glase_Clip clip)
+{
+    stack->clips[++stack->depth] = clip;
+    glEnable(GL_SCISSOR_TEST);
+    glase_apply_clip(&clip, stack->framebuffer_height);
+}
+
+/* An unmatched end is ignored. Closing the outermost scissor turns
+ * scissoring off rather than applying the full-framebuffer entry.
+ */
+static void glase_pop_clip(Glase_Clip_Stack *stack)
+{
+    if (stack->depth && --stack->depth)
+        glase_apply_clip(glase_clip_top(stack), stack->framebuffer_height);
+    else
+        glDisable(GL_SCISSOR_TEST);
+}
+
 static float glase_nonnegative(float value)
 {
     return value > 0.0f ? value : 0.0f;
@@ -223,6 +319,61 @@ static void glase_end_draw(const Glase_Draw_State *state, bool uses_textures)
     }
 }
 
+typedef struct Glase_Command_Scan {
+    size_t max_clip_depth;
+    bool uses_textures;
+} Glase_Command_Scan;
+
+/* One pass before touching GL: the clip stack's size and whether any command
+ * binds a texture, so texture state is saved only when needed.
+ */
+static Glase_Command_Scan glase_scan_commands(const Glase_Renderer *renderer,
+                                              Clay_RenderCommandArray commands)
+{
+    Glase_Command_Scan scan = {0, false};
+    size_t depth = 0;
+    for (int i = 0; i < commands.length; ++i) {
+        switch (commands.internalArray[i].commandType) {
+        case CLAY_RENDER_COMMAND_TYPE_SCISSOR_START:
+            if (++depth > scan.max_clip_depth)
+                scan.max_clip_depth = depth;
+            break;
+        case CLAY_RENDER_COMMAND_TYPE_SCISSOR_END:
+            if (depth)
+                --depth;
+            break;
+        case CLAY_RENDER_COMMAND_TYPE_IMAGE:
+            scan.uses_textures = true;
+            break;
+        case CLAY_RENDER_COMMAND_TYPE_TEXT:
+            if (renderer->font_count)
+                scan.uses_textures = true;
+            break;
+        default:
+            break;
+        }
+    }
+    return scan;
+}
+
+/* A rectangle with no rounded corner can join an instanced batch. */
+static bool glase_is_batchable(const Clay_RenderCommand *command)
+{
+    if (command->commandType != CLAY_RENDER_COMMAND_TYPE_RECTANGLE)
+        return false;
+    Clay_CornerRadius radii = command->renderData.rectangle.cornerRadius;
+    return !(radii.topLeft > 0 || radii.topRight > 0 ||
+             radii.bottomLeft > 0 || radii.bottomRight > 0);
+}
+
+static void glase_draw_border(const Glase_Renderer *renderer, Clay_BoundingBox box,
+                              Clay_BorderRenderData border)
+{
+    if (border.width.left || border.width.right || border.width.top || border.width.bottom)
+        glase_draw_shape(renderer, box, border.color, border.cornerRadius, border.width,
+                         GLASE_TEXTURE_NONE);
+}
+
 void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands,
                 Clay_Dimensions layout_size, int framebuffer_width,
                 int framebuffer_height)
@@ -232,114 +383,63 @@ void glase_draw(const Glase_Renderer *renderer, Clay_RenderCommandArray commands
         !(layout_size.width > 0 && layout_size.height > 0))
         return;
 
-    /* Most UIs use shallow nesting. Reserve deeper stacks before touching GL. */
-    Glase_Clip local_clips[16];
-    Glase_Clip *clips = local_clips;
-    size_t depth = 0, max_depth = 0;
-    bool uses_textures = false;
-    for (int i = 0; i < commands.length; ++i) {
-        Clay_RenderCommandType type = commands.internalArray[i].commandType;
-        if (type == CLAY_RENDER_COMMAND_TYPE_SCISSOR_START) {
-            ++depth;
-            if (depth > max_depth)
-                max_depth = depth;
-        } else if (type == CLAY_RENDER_COMMAND_TYPE_SCISSOR_END && depth) {
-            --depth;
-        } else if (type == CLAY_RENDER_COMMAND_TYPE_IMAGE ||
-                   (type == CLAY_RENDER_COMMAND_TYPE_TEXT && renderer->font_count)) {
-            uses_textures = true;
-        }
-    }
-    if (max_depth >= sizeof(local_clips) / sizeof(local_clips[0])) {
-        if (max_depth >= SIZE_MAX / sizeof(*clips))
-            return;
-        clips = (Glase_Clip *)malloc((max_depth + 1) * sizeof(*clips));
-        if (!clips)
-            return;
-    }
-    depth = 0;
-    Glase_Clip full_clip = {0, 0, framebuffer_width, framebuffer_height};
-    clips[0] = full_clip;
+    Glase_Command_Scan scan = glase_scan_commands(renderer, commands);
+    Glase_Clip_Stack clips;
+    if (!glase_clip_stack_init(&clips, scan.max_clip_depth, framebuffer_width,
+                               framebuffer_height))
+        return;
 
     Glase_Draw_State state;
     glase_begin_draw(&state, renderer, layout_size, framebuffer_width,
-                     framebuffer_height, uses_textures);
+                     framebuffer_height, scan.uses_textures);
 
     Glase_Rectangle_Batch batch;
     batch.count = 0;
     for (int i = 0; i < commands.length; ++i) {
         const Clay_RenderCommand *command = &commands.internalArray[i];
         Clay_BoundingBox box = command->boundingBox;
-        if (command->commandType == CLAY_RENDER_COMMAND_TYPE_RECTANGLE) {
-            Clay_RectangleRenderData rectangle = command->renderData.rectangle;
-            Clay_CornerRadius radii = rectangle.cornerRadius;
-            if (!(radii.topLeft > 0 || radii.topRight > 0 ||
-                  radii.bottomLeft > 0 || radii.bottomRight > 0)) {
-                glase_batch_rectangle(renderer, &batch, box, rectangle.backgroundColor);
-                continue;
-            }
+        if (glase_is_batchable(command)) {
+            glase_batch_rectangle(renderer, &batch, box,
+                                  command->renderData.rectangle.backgroundColor);
+            continue;
         }
-        /* Flush before changing scissor state or drawing a different command. */
+        /* Flush before changing scissor state or drawing a different command,
+         * so translucent fills blend in Clay's order.
+         */
         glase_flush_rectangles(renderer, &batch);
-        if (command->commandType == CLAY_RENDER_COMMAND_TYPE_SCISSOR_START) {
-            Glase_Clip clip = clips[depth];
-            bool horizontal = command->renderData.clip.horizontal;
-            bool vertical = command->renderData.clip.vertical;
-            /* Clay's floating-root scissors carry bounds and omit axis flags. */
-            if (horizontal || !vertical) {
-                int left = glase_clip_edge(box.x, layout_size.width, framebuffer_width);
-                int right = glase_clip_edge((double)box.x + box.width,
-                                            layout_size.width, framebuffer_width);
-                if (left > clip.left)
-                    clip.left = left;
-                if (right < clip.right)
-                    clip.right = right;
-                if (clip.right < clip.left)
-                    clip.right = clip.left;
-            }
-            if (vertical || !horizontal) {
-                int top = glase_clip_edge(box.y, layout_size.height, framebuffer_height);
-                int bottom = glase_clip_edge((double)box.y + box.height,
-                                             layout_size.height, framebuffer_height);
-                if (top > clip.top)
-                    clip.top = top;
-                if (bottom < clip.bottom)
-                    clip.bottom = bottom;
-                if (clip.bottom < clip.top)
-                    clip.bottom = clip.top;
-            }
-            clips[++depth] = clip;
-            glEnable(GL_SCISSOR_TEST);
-            glase_apply_clip(&clip, framebuffer_height);
-            continue;
-        }
-        if (command->commandType == CLAY_RENDER_COMMAND_TYPE_SCISSOR_END) {
-            if (depth && --depth)
-                glase_apply_clip(&clips[depth], framebuffer_height);
-            else
-                glDisable(GL_SCISSOR_TEST);
-            continue;
-        }
-        if (command->commandType == CLAY_RENDER_COMMAND_TYPE_RECTANGLE) {
+        switch (command->commandType) {
+        case CLAY_RENDER_COMMAND_TYPE_SCISSOR_START:
+            glase_push_clip(&clips, glase_intersect_clip(*glase_clip_top(&clips), box,
+                                                         command->renderData.clip, layout_size,
+                                                         framebuffer_width, framebuffer_height));
+            break;
+        case CLAY_RENDER_COMMAND_TYPE_SCISSOR_END:
+            glase_pop_clip(&clips);
+            break;
+        case CLAY_RENDER_COMMAND_TYPE_RECTANGLE: {
+            /* Rounded: square rectangles were batched above. */
             Clay_RectangleRenderData rectangle = command->renderData.rectangle;
             Clay_BorderWidth no_border = {0, 0, 0, 0, 0};
             glase_draw_shape(renderer, box, rectangle.backgroundColor,
                              rectangle.cornerRadius, no_border, GLASE_TEXTURE_NONE);
-        } else if (command->commandType == CLAY_RENDER_COMMAND_TYPE_BORDER) {
-            Clay_BorderRenderData border = command->renderData.border;
-            if (border.width.left || border.width.right ||
-                border.width.top || border.width.bottom)
-                glase_draw_shape(renderer, box, border.color, border.cornerRadius, border.width,
-                                 GLASE_TEXTURE_NONE);
-        } else if (command->commandType == CLAY_RENDER_COMMAND_TYPE_TEXT) {
+            break;
+        }
+        case CLAY_RENDER_COMMAND_TYPE_BORDER:
+            glase_draw_border(renderer, box, command->renderData.border);
+            break;
+        case CLAY_RENDER_COMMAND_TYPE_TEXT:
             glase_draw_text(renderer, box, command->renderData.text);
-        } else if (command->commandType == CLAY_RENDER_COMMAND_TYPE_IMAGE) {
+            break;
+        case CLAY_RENDER_COMMAND_TYPE_IMAGE:
             glase_draw_image(renderer, box, command->renderData.image);
+            break;
+        default:
+            /* CLAY_RENDER_COMMAND_TYPE_NONE, CUSTOM and unknown types. */
+            break;
         }
     }
     glase_flush_rectangles(renderer, &batch);
 
-    glase_end_draw(&state, uses_textures);
-    if (clips != local_clips)
-        free(clips);
+    glase_end_draw(&state, scan.uses_textures);
+    glase_clip_stack_free(&clips);
 }
