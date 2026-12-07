@@ -1,5 +1,7 @@
 # GLASE
 
+**GL Adapter for Styled Elements**: the glaze for your Clay.
+
 GLASE is a header-only OpenGL renderer for Clay. Use it to draw a Clay UI in an
 existing C or C++ application's OpenGL context, or in a standalone GUI. The host
 owns its window, input, OpenGL loader, and frame loop. The demo uses GLFW and GLAD.
