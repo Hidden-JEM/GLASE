@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 James E. Mick
+ * Copyright (c) 2026 Hidden-JEM
  * Licensed under the MIT License. See LICENSE in the project root.
  */
 
@@ -11,6 +11,7 @@
  *    destroy.
  *  - glase_destroy releases GLASE's GL objects and clears the font table.
  *  - glase_draw skips empty commands and nonpositive dimensions.
+ *  - The version macros in glase.h match the CMake project version.
  */
 #include "../common/unit_prelude.h"
 
@@ -254,8 +255,26 @@ static void draw_uses_full_framebuffer_viewport_and_restores_it(void)
     glase_destroy(&r);
 }
 
+#define GLASE_TEST_STR_(x) #x
+#define GLASE_TEST_STR(x) GLASE_TEST_STR_(x)
+
+static void version_matches_cmake_project(void)
+{
+    CHECK_INT(GLASE_VERSION_MAJOR, GLASE_EXPECTED_VERSION_MAJOR);
+    CHECK_INT(GLASE_VERSION_MINOR, GLASE_EXPECTED_VERSION_MINOR);
+    CHECK_INT(GLASE_VERSION_PATCH, GLASE_EXPECTED_VERSION_PATCH);
+    CHECK(strcmp(GLASE_VERSION_STRING,
+                 GLASE_TEST_STR(GLASE_EXPECTED_VERSION_MAJOR) "."
+                 GLASE_TEST_STR(GLASE_EXPECTED_VERSION_MINOR) "."
+                 GLASE_TEST_STR(GLASE_EXPECTED_VERSION_PATCH)) == 0);
+    CHECK_INT(GLASE_VERSION, GLASE_EXPECTED_VERSION_MAJOR * 10000 +
+                             GLASE_EXPECTED_VERSION_MINOR * 100 +
+                             GLASE_EXPECTED_VERSION_PATCH);
+}
+
 int main(void)
 {
+    CHECK_RUN(version_matches_cmake_project);
     CHECK_RUN(init_succeeds_and_resolves_uniforms);
     CHECK_RUN(shader_texture_modes_match_c_constants);
     CHECK_RUN(init_without_glad_fails_cleanly);

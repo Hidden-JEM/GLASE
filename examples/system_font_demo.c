@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 James E. Mick
+ * Copyright (c) 2026 Hidden-JEM
  * Licensed under the MIT License. See LICENSE in the project root.
  */
 #include <stdio.h>

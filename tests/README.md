@@ -57,9 +57,9 @@ the known Clay defect into failures.
 
 The suite was verified on Linux with Mesa (llvmpipe) under Xvfb, GCC, GLFW
 3.3, and the unit tests built with AddressSanitizer and
-UndefinedBehaviorSanitizer. `render.system_font` also builds on Windows
-against the GDI backend, but Windows results have not been verified here.
-macOS is out of scope.
+UndefinedBehaviorSanitizer. On Windows, every CTest case, including
+`render.pixels` and `render.system_font` with the GDI backend, passed in a
+native MSVC build. macOS is not supported. Forks are welcome to add it.
 
 ## Continuous integration
 
